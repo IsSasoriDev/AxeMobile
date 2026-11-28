@@ -256,4 +256,12 @@ async fn stratum_shares_and_block() {
     assert_eq!(st.workers[0].name, "rig1");
     assert!(st.workers[0].accepted >= 2);
     assert!(st.workers[0].hashrate > 0.0);
+
+    // the best share is kept with its header, which hashes to that difficulty:
+    // what the shared leaderboard checks
+    let (diff, header) = e.db.pool_best_proof().unwrap().expect("a best share with its header");
+    assert_eq!(header.len(), 160);
+    let hash = axe_core::pool::work::sha256d(&hex::decode(&header).unwrap());
+    let d = axe_core::pool::work::hash_diff(&hash);
+    assert!((d - diff).abs() / diff < 1e-9, "{d} vs {diff}");
 }

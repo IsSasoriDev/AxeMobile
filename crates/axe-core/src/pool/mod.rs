@@ -788,8 +788,9 @@ fn submit(e: &Arc<Engine>, s: &mut Session, p: &[Value]) -> Result<(), (i32, Str
             new_best = true;
         }
     }
-    if c.diff >= 1000.0 {
-        if let Ok(true) = e.db.pool_best_share(&s.worker, c.diff) {
+    let _ = e.db.pool_hist_add(c.diff);
+    if c.diff >= 1000.0 || c.is_block {
+        if let Ok(true) = e.db.pool_best_share(&s.worker, c.diff, &hex::encode(c.header)) {
             if new_best && c.diff >= 1e6 {
                 let _ = e.db.add_event(None, "best", &format!("AxePool: {} set a new best share, {}", s.worker, fmt_diff(c.diff)));
             }

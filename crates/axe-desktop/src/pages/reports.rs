@@ -319,6 +319,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                 .color(p.dim),
         );
     });
+    ui.add_space(14.0);
+    super::world::earnings(app, ui, span);
 }
 
 fn save_csv(app: &mut App, r: &Report, off: i64, daily: bool) {

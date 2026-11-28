@@ -27,18 +27,20 @@ fn rank_badge(ui: &mut egui::Ui, rank: usize) {
     ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, txt, bold(14.0), col);
 }
 
-pub fn show(app: &mut App, ui: &mut egui::Ui) {
+pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
     let p = app.pal;
     let unlocked = app.unlocked.len();
     header(ui, app, "Leaderboard", |ui| {
         ui.label(RichText::new(format!("{unlocked}/{} achievements", game::ACHIEVEMENTS.len())).color(p.dim));
     });
     let mut tab = app.st.lb;
-    w::seg(ui, &p, &mut tab, &[(LbTab::Shares, "Best shares"), (LbTab::Miners, "Miners"), (LbTab::Achievements, "Achievements")], false);
+    w::seg(ui, &p, &mut tab, &[(LbTab::World, "World"), (LbTab::Luck, "Luck"), (LbTab::Shares, "Best shares"), (LbTab::Miners, "Miners"), (LbTab::Achievements, "Achievements")], false);
     app.st.lb = tab;
     ui.add_space(14.0);
 
     match tab {
+        LbTab::World => super::world::world(app, ui, ctx, now),
+        LbTab::Luck => super::world::luck(app, ui),
         LbTab::Shares => {
             let shares = app.engine.db.top_shares(25).unwrap_or_default();
             w::card(ui, &p, |ui| {

@@ -6,6 +6,7 @@ import { usePoll, useLocal } from "@/hooks";
 import { Seg } from "@/components/bits";
 import { useToast } from "@/components/Toast";
 import { availTone, pct } from "@/components/health";
+import { EarningsCard } from "@/components/Earnings";
 import { diff, hash, hashStr, num } from "@/format";
 
 type Span = "7" | "30" | "90";
@@ -162,6 +163,8 @@ export default function Reports() {
             </div>
             <p className="note">Uptime is the share of AxeMobile's readings a miner answered. Days AxeMobile wasn't running show "–". Energy is what the miners reported while they were being read.</p>
           </div>
+
+          <EarningsCard days={Number(span)} />
         </>
       )}
     </>

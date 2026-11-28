@@ -183,6 +183,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             reset = true;
         }
     });
+    ui.add_space(14.0);
+    super::tuner_ui::card(app, ui, ctx, m.row.id, m.online());
     if reset {
         app.st.tuning.loaded_for = None;
     }

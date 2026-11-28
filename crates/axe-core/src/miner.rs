@@ -116,6 +116,17 @@ pub struct Tuning {
     pub needs_restart: bool,
 }
 
+/// AxeForge 1.5.1+ extras read from `/api/settings`. Older firmware leaves
+/// them all None.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct ForgeExtras {
+    /// the miner talks to Home Assistant over MQTT by itself
+    pub mqtt_on: Option<bool>,
+    pub quiet_on: Option<bool>,
+    pub heater_on: Option<bool>,
+    pub solar_on: Option<bool>,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Found {
     pub ip: String,
@@ -443,6 +454,19 @@ impl Client {
             self.send(self.http.patch(Self::url(ip, "/api/system")).json(&Value::Object(body))).await?;
             Ok("Saved. Restart the miner to switch pools.".into())
         }
+    }
+
+    // ---------- AxeForge extras
+
+    pub async fn forge_extras(&self, ip: &str, session: &str) -> Result<ForgeExtras> {
+        let v = self.get_json(&self.http, Self::url(ip, "/api/settings"), Some(session)).await?;
+        Ok(ForgeExtras { mqtt_on: b(&v, "mqtton"), quiet_on: b(&v, "quieton"), heater_on: b(&v, "heateron"), solar_on: b(&v, "solaron") })
+    }
+
+    /// Writes a few AxeForge settings keys (e.g. `{"quieton": true}`).
+    pub async fn forge_set(&self, ip: &str, session: &str, body: &Value) -> Result<String> {
+        let rb = self.forge(self.http.post(Self::url(ip, "/api/settings")), session).body(body.to_string());
+        self.send(rb).await
     }
 
     // ---------- tuning

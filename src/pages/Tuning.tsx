@@ -4,6 +4,7 @@ import { RotateCcw } from "lucide-react";
 import { api, type Tuning } from "@/api";
 import { useApp } from "@/App";
 import { ConfirmButton, KindTag, LoginDialog, MinerPicker } from "@/components/bits";
+import { TunerCard } from "@/components/Tuner";
 import { useToast } from "@/components/Toast";
 import { displayName, hashStr, num } from "@/format";
 
@@ -159,10 +160,12 @@ export default function TuningPage() {
             </div>
           )}
 
-          <div className="btns">
+          <div className="btns mb">
             <button className="btn" onClick={save} disabled={busy}>Save tuning</button>
             <button className="btn alt" onClick={load} disabled={busy}>Reset</button>
           </div>
+
+          <TunerCard minerId={m.id} online={m.online} />
         </>
       )}
       {login && m && <LoginDialog miner={m} onClose={() => setLogin(false)} onDone={() => { reload(); load(); }} />}

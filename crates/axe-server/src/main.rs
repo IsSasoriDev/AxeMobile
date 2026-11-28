@@ -76,6 +76,8 @@ async fn main() {
     tokio::spawn(engine.clone().run_firmware());
     tokio::spawn(axe_core::alerts::run(engine.clone()));
     tokio::spawn(axe_core::automation::run(engine.clone()));
+    tokio::spawn(axe_core::ha::run(engine.clone()));
+    tokio::spawn(axe_core::leaderboard::run(engine.clone()));
     if std::env::var("AXEMOBILE_POOL_ENABLED").as_deref() == Ok("1")
         && !engine.db.settings().map(|s| s.contains_key("pool_enabled")).unwrap_or(true)
     {

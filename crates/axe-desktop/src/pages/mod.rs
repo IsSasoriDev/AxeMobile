@@ -19,6 +19,8 @@ mod pools;
 pub mod reports;
 mod swarm;
 mod system;
+mod tuner_ui;
+mod world;
 mod tuning;
 
 pub const RANGES: [(&str, &str); 5] = [("1h", "1H"), ("6h", "6H"), ("24h", "24H"), ("7d", "7D"), ("30d", "30D")];
@@ -82,6 +84,8 @@ pub struct SystemState {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LbTab {
+    World,
+    Luck,
     Shares,
     Miners,
     Achievements,
@@ -109,6 +113,11 @@ pub struct State {
     /// Swarm: group filter ("" all, "-" none) and the "set group" dialog
     pub group_filter: String,
     pub set_group: Option<(Vec<i64>, String)>,
+    /// tuner start/apply and firmware update starts
+    pub tuner_job: Option<Job<Result<String, String>>>,
+    /// Home Assistant settings being edited
+    pub ha: Option<HashMap<String, String>>,
+    pub world: world::WorldState,
 }
 
 impl State {
@@ -132,7 +141,7 @@ impl State {
                 alert_temp: g("alert_temp", "70"),
                 alert_drop: g("alert_drop", "25"),
             },
-            lb: LbTab::Shares,
+            lb: LbTab::World,
             restart: None,
             reports: reports::ReportsState::default(),
             automation: automation::AutoPage::default(),
@@ -140,6 +149,9 @@ impl State {
             backup_job: None,
             group_filter: String::new(),
             set_group: None,
+            tuner_job: None,
+            ha: None,
+            world: world::WorldState::default(),
         }
     }
 }
@@ -176,7 +188,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
         Page::Tuning => tuning::show(app, ui, ctx),
         Page::Reports => reports::show(app, ui, now),
         Page::Automation => automation::show(app, ui, ctx),
-        Page::Leaderboard => leaderboard::show(app, ui),
+        Page::Leaderboard => leaderboard::show(app, ui, ctx, now),
         Page::System => system::show(app, ui, ctx),
     }
 }

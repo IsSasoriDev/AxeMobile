@@ -11,6 +11,7 @@ import { useToast } from "@/components/Toast";
 import { ago, diff, displayName, hash, num, tempTone, uptime } from "@/format";
 import { Events, RANGES } from "./Dashboard";
 import { IssueList, UpdateTag, availTone, levelTone, pct } from "@/components/health";
+import { FirmwareProgress, startUpdate } from "@/components/Firmware";
 
 function pctBar(v: number | null | undefined, max: number, tone = "") {
   const p = v ? Math.min(100, (v / max) * 100) : 0;
@@ -179,10 +180,20 @@ export default function MinerPage() {
         </div>
       </div>
 
+      <FirmwareProgress miners={overview.miners} only={m.id} />
+
       <div className="grid g2 mb">
         <div className="card">
           <h3>Health {h && <span className={`score ${levelTone(h.level)}`}>{h.score}</span>}</h3>
           {h ? <IssueList issues={h.issues} empty="Nothing to fix. It's running well." /> : <div className="meta">Checking…</div>}
+          {h?.update && m.online && (
+            <div className="btns" style={{ marginTop: 10 }}>
+              <ConfirmButton className="btn sm" confirm={`Update to ${h.update.latest}?`} onConfirm={async () => {
+                try { await startUpdate([m.id]); toast("Updating firmware", "ok"); } catch (e: any) { toast(e.message, "err"); }
+              }}>Update firmware to {h.update.latest}</ConfirmButton>
+              <span className="meta">{m.kind === "axeforge" ? "AxeForge updates itself." : "AxeMobile sends the file from GitHub."} It restarts when done.</span>
+            </div>
+          )}
         </div>
         <div className="card">
           <h3>Uptime <Link to="/reports" className="meta" style={{ textTransform: "none", letterSpacing: 0 }}>Reports</Link></h3>

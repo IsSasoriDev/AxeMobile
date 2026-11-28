@@ -328,6 +328,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         }
     }
 
+    super::tuner_ui::firmware_progress(app, ui, None);
+
     // fleet table
     let groups = app.engine.db.groups().unwrap_or_default();
     let gf = app.st.group_filter.clone();
@@ -460,6 +462,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
         ui.add_space(14.0);
         let mut set_pool = false;
         let mut set_group = false;
+        let mut update_fw: Vec<i64> = vec![];
         let mut restart = false;
         let mut clear = false;
         let busy = app.st.swarm.bulk.is_some();
@@ -482,6 +485,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         if w::small(ui, &p, "Group").clicked() {
                             set_group = true;
                         }
+                        let with_update: Vec<i64> = app.st.swarm.sel.iter().copied().filter(|id| app.health.get(id).is_some_and(|h| h.update.is_some())).collect();
+                        if !with_update.is_empty() && w::confirm_button(ui, &p, true, "Update firmware", &format!("Update {}?", with_update.len())) {
+                            update_fw = with_update;
+                        }
                         if w::small(ui, &p, &format!("{}  Set pool", ic::POOLS)).clicked() && !busy {
                             set_pool = true;
                         }
@@ -492,6 +499,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 });
             });
         if clear {
+            app.st.swarm.sel.clear();
+        }
+        if !update_fw.is_empty() {
+            super::tuner_ui::start_update(app, ctx, update_fw);
             app.st.swarm.sel.clear();
         }
         if set_group {
