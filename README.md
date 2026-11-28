@@ -6,6 +6,8 @@ Keep an eye on your Bitaxe, NerdAxe and NerdQaxe miners from your PC, your Mac o
 
 [![Stars](https://img.shields.io/github/stars/IsSasoriDev/AxeMobile?style=for-the-badge&logo=github&color=f97316)](https://github.com/IsSasoriDev/AxeMobile/stargazers)
 [![Release](https://img.shields.io/github/v/release/IsSasoriDev/AxeMobile?style=for-the-badge&color=00e5ff)](https://github.com/IsSasoriDev/AxeMobile/releases)
+[![Downloads](https://img.shields.io/github/downloads/IsSasoriDev/AxeMobile/total?style=for-the-badge&color=22c55e&label=downloads)](https://github.com/IsSasoriDev/AxeMobile/releases)
+[![Latest downloads](https://img.shields.io/github/downloads/IsSasoriDev/AxeMobile/latest/total?style=for-the-badge&color=a855f7&label=latest%20release)](https://github.com/IsSasoriDev/AxeMobile/releases/latest)
 [![Issues](https://img.shields.io/github/issues/IsSasoriDev/AxeMobile?style=for-the-badge&color=ef4444)](https://github.com/IsSasoriDev/AxeMobile/issues)
 
 **[Download](https://github.com/IsSasoriDev/AxeMobile/releases)** · **[Umbrel](#umbrel)** · **[Build it yourself](#building)** · **[AxeForge firmware](https://github.com/IsSasoriDev/AxeForge)**
