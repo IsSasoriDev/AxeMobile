@@ -103,8 +103,22 @@ copy one miner's setup to others.
 **The tray.** Close the window and it keeps running next to the clock, or in the menu bar on a Mac.
 Hover the icon for a quick look at the fleet, or click a miner in the menu to jump to it.
 
-**Leaderboard and achievements.** Your fleet's biggest shares, miners ranked by best difficulty,
-and 19 achievements to unlock.
+**Leaderboard.** Join the shared AxeMobile leaderboard (opt-in) and see how your fleet compares, by
+verified best share, best share this week, or hashrate. Shares found on AxePool are *verified*: the
+server hashes the share's block header itself, so nobody can just type in a big number. The local boards
+(your fleet's biggest shares, miners by best difficulty) and 19 achievements are still there. The
+leaderboard server lives in [`leaderboard/`](leaderboard/) (Vercel + MongoDB Atlas).
+
+**Luck.** How long until a 1G, 10G or 1T share at your hashrate, each miner's best share today and this
+week, luck by day (your best share against the typical best for your hashrate), and a histogram of every
+AxePool share by size.
+
+**Earnings and taxes.** What your hashrate would have earned each day on a pay-per-share pool, at that
+day's difficulty and Bitcoin price (EUR or USD), next to the power it used. Solo blocks are listed with
+their value on the day. Exports as CSV.
+
+**On your phone.** The web UI installs to your home screen as an app (Add to Home Screen; over HTTPS
+it also works offline).
 
 **Prometheus.** `/metrics` has every miner's numbers for Grafana. The Umbrel web UI can have its own
 password, for when you reach it some other way than through Umbrel.

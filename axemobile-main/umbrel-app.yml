@@ -81,6 +81,9 @@ releaseNotes: >-
 
   - An efficiency tuner that finds the best J/TH setting for a miner.
 
+  - A shared leaderboard to join, with AxePool shares verified by the
+  server, plus luck stats and an earnings log for taxes.
+
   - Groups for rooms or shelves, with their own totals.
 
   - Every miner's pools and tuning are backed up daily. Restore them, or copy
