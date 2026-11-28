@@ -372,3 +372,10 @@ input[type="range"] { padding: 0; height: 6px; accent-color: hsl(var(--primary))
 .dbar .track i { display: block; height: 100%; border-radius: 4px; background: linear-gradient(90deg, hsl(var(--primary) / .35), hsl(var(--primary))); }
 .dbar > span:last-child { min-width: 78px; text-align: right; }
 .tbl tr.total td { font-weight: 700; border-top: 2px solid hsl(var(--border)); }
+
+/* ---------- login */
+.login { min-height: 100vh; display: grid; place-items: center; padding: 16px; }
+.login .card { width: min(360px, 100%); padding: 28px; }
+.login .mark { font-size: 26px; font-weight: 800; margin-bottom: 6px; }
+.login .mark b { color: hsl(var(--primary)); }
+.login .mark i { color: hsl(var(--mag)); font-style: normal; }

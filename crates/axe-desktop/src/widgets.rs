@@ -38,6 +38,7 @@ pub mod ic {
     pub const LOCK: &str = "\u{E72E}";
     pub const AXEPOOL: &str = "\u{E825}";
     pub const REPORT: &str = "\u{E9F9}";
+    pub const AUTO: &str = "\u{E9F5}";
     pub const DOWNLOAD: &str = "\u{E896}";
 }
 
@@ -63,6 +64,7 @@ pub mod ic {
     pub const LOCK: &str = "🔒";
     pub const AXEPOOL: &str = "⛏";
     pub const REPORT: &str = "📋";
+    pub const AUTO: &str = "🤖";
     pub const DOWNLOAD: &str = "⬇";
 }
 

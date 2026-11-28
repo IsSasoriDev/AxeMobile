@@ -329,13 +329,33 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
 
     // fleet table
-    let miners = app.miners.clone();
+    let groups = app.engine.db.groups().unwrap_or_default();
+    let gf = app.st.group_filter.clone();
+    let miners: Vec<_> = app
+        .miners
+        .iter()
+        .filter(|m| gf.is_empty() || (gf == "-" && m.row.grp.is_empty()) || m.row.grp == gf)
+        .cloned()
+        .collect();
     let health = app.health.clone();
     app.st.swarm.sel.retain(|id| miners.iter().any(|m| m.row.id == *id));
     let mut open: Option<i64> = None;
     let mut login: Option<i64> = None;
     w::card(ui, &p, |ui| {
-        w::h3(ui, &p, "Miners");
+        w::h3_row(ui, &p, "Miners", |ui| {
+            if !groups.is_empty() {
+                let mut opts: Vec<(String, String)> = vec![("-".into(), "No group".into())];
+                opts.extend(groups.iter().rev().map(|g| (g.clone(), g.clone())));
+                opts.push((String::new(), "All".into()));
+                for (v, l) in opts {
+                    let on = app.st.group_filter == v;
+                    if w::button(ui, &p, if on { w::Kind::Primary } else { w::Kind::Alt }, true, &l).clicked() {
+                        app.st.group_filter = v;
+                        app.st.swarm.sel.clear();
+                    }
+                }
+            }
+        });
         ui.add_space(4.0);
         if miners.is_empty() {
             ui.label(RichText::new("No miners yet. Add one above, or press Ctrl+N.").color(p.dim));
@@ -381,6 +401,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         ui.horizontal(|ui| {
                             w::dot(ui, if m.online() { p.good } else if s.is_some() { p.bad } else { p.warn }, m.online());
                             ui.add(egui::Label::new(RichText::new(m.name()).font(bold(14.0))).truncate());
+                            if !m.row.grp.is_empty() {
+                                w::tag(ui, &p, &m.row.grp, None);
+                            }
                         });
                         ui.label(RichText::new(&m.row.ip).monospace().size(11.5).color(p.dim));
                     });
@@ -436,6 +459,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     if n > 0 {
         ui.add_space(14.0);
         let mut set_pool = false;
+        let mut set_group = false;
         let mut restart = false;
         let mut clear = false;
         let busy = app.st.swarm.bulk.is_some();
@@ -455,6 +479,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                         if w::confirm_button(ui, &p, true, &format!("{}  Restart", ic::RESTART), &format!("Restart {n}?")) && !busy {
                             restart = true;
                         }
+                        if w::small(ui, &p, "Group").clicked() {
+                            set_group = true;
+                        }
                         if w::small(ui, &p, &format!("{}  Set pool", ic::POOLS)).clicked() && !busy {
                             set_pool = true;
                         }
@@ -466,6 +493,11 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
             });
         if clear {
             app.st.swarm.sel.clear();
+        }
+        if set_group {
+            let ids = app.st.swarm.sel.clone();
+            let cur = if ids.len() == 1 { app.miner(ids[0]).map(|m| m.row.grp.clone()).unwrap_or_default() } else { String::new() };
+            app.st.set_group = Some((ids, cur));
         }
         if set_pool {
             app.st.swarm.bulk_pool = Some(BulkPool {

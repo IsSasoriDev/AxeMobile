@@ -423,6 +423,7 @@ dependencies = [
  "bech32",
  "bs58",
  "futures",
+ "getrandom 0.2.17",
  "hex",
  "reqwest",
  "rusqlite",

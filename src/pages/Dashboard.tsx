@@ -183,6 +183,37 @@ export default function Dashboard() {
 
           {Object.keys(health).length > 0 && <Attention list={Object.values(health)} />}
 
+          {miners.some((m) => m.grp) && (
+            <div className="card mb">
+              <h3>Groups</h3>
+              <div className="scroll-x">
+                <table className="tbl">
+                  <thead>
+                    <tr><th>Group</th><th className="num">Online</th><th className="num">Hashrate</th><th className="num">Power</th><th className="num hide-sm">Best</th></tr>
+                  </thead>
+                  <tbody>
+                    {[...new Set(miners.map((m) => m.grp || ""))].sort((a, b) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b))).map((g) => {
+                      const ms = miners.filter((m) => (m.grp || "") === g);
+                      const on = ms.filter((m) => m.online);
+                      const hr = on.reduce((a, m) => a + (m.snap?.hashrate ?? 0), 0);
+                      const pw = on.reduce((a, m) => a + (m.snap?.power ?? 0), 0);
+                      const best = Math.max(...ms.map((m) => Math.max(m.best_diff, m.snap?.best_diff ?? 0)));
+                      return (
+                        <tr key={g || "-"}>
+                          <td>{g ? <b>{g}</b> : <span className="meta">No group</span>}</td>
+                          <td className={`num ${on.length === ms.length ? "good" : on.length ? "warn" : "bad"}`}>{on.length}/{ms.length}</td>
+                          <td className="num">{hash(hr).join(" ")}</td>
+                          <td className="num">{num(pw, 1)} W</td>
+                          <td className="num hide-sm">{diff(best)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
           <section className="mb">
             <h3 className="sectitle">Miners <Link to="/swarm" className="meta">Manage</Link></h3>
             <div className="miners">

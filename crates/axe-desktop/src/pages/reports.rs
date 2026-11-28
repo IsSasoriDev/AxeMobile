@@ -22,7 +22,7 @@ impl Default for ReportsState {
 }
 
 /// The computer's UTC offset in seconds, so days start at local midnight.
-fn offset() -> i64 {
+pub fn offset() -> i64 {
     chrono_offset().unwrap_or(0)
 }
 

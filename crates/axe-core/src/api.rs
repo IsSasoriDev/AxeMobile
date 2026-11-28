@@ -74,6 +74,7 @@ fn miner(e: &Engine, id: i64) -> Result<MinerRow, ApiError> {
 }
 
 pub fn router(engine: Shared, cfg: &Config) -> Router {
+    let engine_for_metrics = engine.clone();
     let api = Router::new()
         .route("/health", get(|| async { Json(json!({"ok": true, "version": env!("CARGO_PKG_VERSION")})) }))
         .route("/overview", get(overview))
@@ -93,6 +94,18 @@ pub fn router(engine: Shared, cfg: &Config) -> Router {
         .route("/report", get(report))
         .route("/report.csv", get(report_csv))
         .route("/history.csv", get(history_csv))
+        .route("/groups", get(groups))
+        .route("/miners/{id}/backups", get(list_backups).post(make_backup))
+        .route("/backups/{id}", get(get_backup))
+        .route("/backups/{id}/restore", post(restore_backup))
+        .route("/automation", get(automation))
+        .route("/alerts/test", post(alerts_test))
+        .route("/alerts/kinds", get(alert_kinds))
+        .route("/login", post(login_web))
+        .route("/logout", post(logout_web))
+        .route("/session", get(session))
+        .route("/password", post(set_password))
+        .route("/metrics", get(metrics))
         .route("/history", get(fleet_history))
         .route("/market", get(market))
         .route("/leaderboard", get(leaderboard))
@@ -107,7 +120,11 @@ pub fn router(engine: Shared, cfg: &Config) -> Router {
         .layer(middleware::from_fn_with_state(engine.clone(), auth))
         .with_state(engine);
 
-    let mut app = Router::new().nest("/api", api);
+    let mut app = Router::new()
+        .route("/metrics", get(metrics))
+        .layer(middleware::from_fn_with_state(engine_for_metrics.clone(), auth))
+        .with_state(engine_for_metrics)
+        .nest("/api", api);
     if let Some(dir) = &cfg.static_dir {
         let index = dir.join("index.html");
         app = app.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
@@ -135,8 +152,25 @@ async fn auth(State(e): State<Shared>, req: Request, next: Next) -> Response {
         if !ok {
             return ApiError(StatusCode::UNAUTHORIZED, "missing app token".into()).into_response();
         }
+        return next.run(req).await;
+    }
+    // optional web UI password
+    if !e.setting("web_pass").is_empty() {
+        let path = req.uri().path().to_string();
+        let open = ["/login", "/logout", "/session", "/health"].iter().any(|p| path.ends_with(p));
+        if !open && !logged_in(&e, &req) {
+            return ApiError(StatusCode::UNAUTHORIZED, "login required".into()).into_response();
+        }
     }
     next.run(req).await
+}
+
+fn logged_in(e: &Engine, req: &Request) -> bool {
+    req.headers()
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(crate::auth::cookie)
+        .is_some_and(|c| e.sessions.read().unwrap().contains(&c))
 }
 
 // ---------- overview & miners
@@ -200,12 +234,20 @@ async fn add(State(e): State<Shared>, Json(b): Json<AddBody>) -> R<MinerView> {
 
 #[derive(Deserialize)]
 struct RenameBody {
-    name: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    group: Option<String>,
 }
 
 async fn rename(State(e): State<Shared>, Path(id): Path<i64>, Json(b): Json<RenameBody>) -> R<MinerView> {
     miner(&e, id)?;
-    e.db.rename_miner(id, b.name.trim())?;
+    if let Some(n) = b.name {
+        e.db.rename_miner(id, n.trim())?;
+    }
+    if let Some(g) = b.group {
+        e.db.set_group(id, g.trim())?;
+    }
     let m = miner(&e, id)?;
     Ok(Json(view(&e, m)))
 }
@@ -427,6 +469,206 @@ async fn history_csv(State(e): State<Shared>, Query(q): Query<ReportQ>) -> Resul
     Ok(csv_response("axemobile-history.csv", e.db.history_csv(q.miner, db::now() - span)?))
 }
 
+// ---------- groups, backups
+
+async fn groups(State(e): State<Shared>) -> R<Vec<String>> {
+    Ok(Json(e.db.groups()?))
+}
+
+async fn list_backups(State(e): State<Shared>, Path(id): Path<i64>) -> R<Vec<db::Backup>> {
+    miner(&e, id)?;
+    Ok(Json(e.db.backups(id)?))
+}
+
+#[derive(Deserialize, Default)]
+struct NoteBody {
+    #[serde(default)]
+    note: String,
+}
+
+async fn make_backup(State(e): State<Shared>, Path(id): Path<i64>, Json(b): Json<NoteBody>) -> R<Value> {
+    let m = miner(&e, id)?;
+    let bid = crate::backup::take(&e, &m, if b.note.trim().is_empty() { "manual" } else { b.note.trim() }).await?;
+    Ok(Json(json!({"ok": true, "id": bid})))
+}
+
+async fn get_backup(State(e): State<Shared>, Path(id): Path<i64>) -> R<Value> {
+    let b = e.db.backup(id)?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such backup".into()))?;
+    let data: Value = serde_json::from_str(&b.data).unwrap_or(Value::Null);
+    Ok(Json(json!({"id": b.id, "miner_id": b.miner_id, "ts": b.ts, "note": b.note, "data": data})))
+}
+
+#[derive(Deserialize)]
+struct RestoreBody {
+    /// the miner to write it to; the backup's own miner when left out
+    #[serde(default)]
+    miners: Vec<i64>,
+    #[serde(default = "yes")]
+    pools: bool,
+    #[serde(default = "yes")]
+    tuning: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+async fn restore_backup(State(e): State<Shared>, Path(id): Path<i64>, Json(b): Json<RestoreBody>) -> R<Value> {
+    let bk = e.db.backup(id)?.ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "no such backup".into()))?;
+    let targets = if b.miners.is_empty() { vec![bk.miner_id] } else { b.miners };
+    let what = crate::backup::What { pools: b.pools, tuning: b.tuning };
+    let mut results = vec![];
+    for t in targets {
+        let Ok(Some(m)) = e.db.miner(t) else { continue };
+        let r = crate::backup::restore(&e, id, &m, what).await;
+        results.push(json!({"id": t, "ok": r.is_ok(), "message": r.unwrap_or_else(|x| x.to_string())}));
+    }
+    Ok(Json(json!({"results": results})))
+}
+
+// ---------- automation, alerts
+
+async fn automation(State(e): State<Shared>) -> R<Value> {
+    Ok(Json(crate::automation::status(&e)))
+}
+
+async fn alert_kinds() -> R<Value> {
+    Ok(Json(json!(crate::alerts::KINDS.iter().map(|(k, l)| json!({"kind": k, "label": l})).collect::<Vec<_>>())))
+}
+
+async fn alerts_test(State(e): State<Shared>) -> R<Value> {
+    let ch = crate::alerts::Channels::from(&e);
+    if !ch.any() {
+        return Err(bad("set up Telegram, Discord or ntfy first"));
+    }
+    let errs = crate::alerts::send(&e, &ch, "✅ AxeMobile test", &crate::alerts::summary_text(&e), false).await;
+    if errs.is_empty() {
+        Ok(Json(json!({"ok": true})))
+    } else {
+        Err(ApiError(StatusCode::BAD_GATEWAY, errs.join("; ")))
+    }
+}
+
+// ---------- web login
+
+#[derive(Deserialize)]
+struct WebLoginBody {
+    password: String,
+}
+
+fn session_cookie(value: &str, max_age: i64) -> String {
+    format!("{}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}", crate::auth::COOKIE)
+}
+
+async fn login_web(State(e): State<Shared>, Json(b): Json<WebLoginBody>) -> Result<Response, ApiError> {
+    let stored = e.setting("web_pass");
+    if stored.is_empty() {
+        return Ok(Json(json!({"ok": true})).into_response());
+    }
+    if !crate::auth::verify(&stored, &b.password) {
+        // slow down guessing a little
+        tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        return Err(ApiError(StatusCode::UNAUTHORIZED, "wrong password".into()));
+    }
+    let s = crate::auth::new_session();
+    e.sessions.write().unwrap().insert(s.clone());
+    Ok(([(header::SET_COOKIE, session_cookie(&s, 30 * 86_400))], Json(json!({"ok": true}))).into_response())
+}
+
+async fn logout_web(State(e): State<Shared>, req: Request) -> Response {
+    if let Some(c) = req.headers().get(header::COOKIE).and_then(|v| v.to_str().ok()).and_then(crate::auth::cookie) {
+        e.sessions.write().unwrap().remove(&c);
+    }
+    ([(header::SET_COOKIE, session_cookie("", 0))], Json(json!({"ok": true}))).into_response()
+}
+
+async fn session(State(e): State<Shared>, req: Request) -> Json<Value> {
+    let required = e.token.is_none() && !e.setting("web_pass").is_empty();
+    Json(json!({"required": required, "ok": !required || logged_in(&e, &req)}))
+}
+
+#[derive(Deserialize)]
+struct PasswordBody {
+    #[serde(default)]
+    password: String,
+}
+
+/// Sets, changes or (with an empty password) removes the web UI password.
+/// Reaching this route already needs a session when one is set.
+async fn set_password(State(e): State<Shared>, Json(b): Json<PasswordBody>) -> Result<Response, ApiError> {
+    if b.password.is_empty() {
+        e.db.set_setting("web_pass", "")?;
+        e.sessions.write().unwrap().clear();
+        return Ok(Json(json!({"ok": true, "required": false})).into_response());
+    }
+    if b.password.chars().count() < 8 {
+        return Err(bad("use at least 8 characters"));
+    }
+    e.db.set_setting("web_pass", &crate::auth::hash(&b.password))?;
+    // everyone else logs in again; this browser stays in
+    let s = crate::auth::new_session();
+    {
+        let mut ss = e.sessions.write().unwrap();
+        ss.clear();
+        ss.insert(s.clone());
+    }
+    Ok(([(header::SET_COOKIE, session_cookie(&s, 30 * 86_400))], Json(json!({"ok": true, "required": true}))).into_response())
+}
+
+// ---------- Prometheus
+
+fn esc(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('\n', " ")
+}
+
+async fn metrics(State(e): State<Shared>) -> Result<Response, ApiError> {
+    if e.setting("metrics") == "0" {
+        return Err(ApiError(StatusCode::NOT_FOUND, "metrics are off".into()));
+    }
+    let mut out = String::new();
+    let mut gauge = |name: &str, help: &str, rows: Vec<(String, f64)>| {
+        out.push_str(&format!("# HELP axemobile_{name} {help}\n# TYPE axemobile_{name} gauge\n"));
+        for (labels, v) in rows {
+            if v.is_finite() {
+                out.push_str(&format!("axemobile_{name}{labels} {v}\n"));
+            }
+        }
+    };
+    let miners = e.db.miners()?;
+    let health: std::collections::HashMap<i64, crate::MinerHealth> = e.health().into_iter().map(|h| (h.id, h)).collect();
+    let lab = |m: &MinerRow| format!("{{miner=\"{}\",ip=\"{}\",model=\"{}\",group=\"{}\"}}", esc(&display(m)), esc(&m.ip), esc(&m.model), esc(&m.grp));
+    let rows = |f: &dyn Fn(&crate::Live) -> Option<f64>| -> Vec<(String, f64)> {
+        miners.iter().filter_map(|m| f(&e.live_of(m.id)).map(|v| (lab(m), v))).collect()
+    };
+    gauge("up", "1 when the miner answered the last read", rows(&|l| Some(if l.online { 1.0 } else { 0.0 })));
+    gauge("hashrate_ghs", "Hashrate in GH/s", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.hashrate)));
+    gauge("expected_hashrate_ghs", "Expected hashrate in GH/s", rows(&|l| l.snap.as_ref().and_then(|s| s.expected)));
+    gauge("chip_temp_celsius", "ASIC temperature", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.temp)));
+    gauge("vr_temp_celsius", "Voltage regulator temperature", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.vr_temp)));
+    gauge("power_watts", "Power draw", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.power)));
+    gauge("input_volts", "Input voltage", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.vin)));
+    gauge("frequency_mhz", "ASIC clock", rows(&|l| l.snap.as_ref().and_then(|s| s.freq)));
+    gauge("core_millivolts", "ASIC core voltage", rows(&|l| l.snap.as_ref().and_then(|s| s.core_mv)));
+    gauge("fan_rpm", "Fan speed", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.fan_rpm)));
+    gauge("fan_percent", "Fan duty", rows(&|l| l.snap.as_ref().and_then(|s| s.fan_pct)));
+    gauge("wifi_rssi_dbm", "Wi-Fi signal", rows(&|l| l.snap.as_ref().and_then(|s| s.rssi)));
+    gauge("uptime_seconds", "Seconds since the miner booted", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.uptime)));
+    gauge("shares_accepted", "Accepted shares since boot", rows(&|l| l.snap.as_ref().and_then(|s| s.accepted)));
+    gauge("shares_rejected", "Rejected shares since boot", rows(&|l| l.snap.as_ref().and_then(|s| s.rejected)));
+    gauge("best_difficulty", "Best share difficulty ever", miners.iter().map(|m| (lab(m), m.best_diff)).collect());
+    gauge("health_score", "AxeMobile health score, 0 to 100", miners.iter().filter_map(|m| health.get(&m.id).map(|h| (lab(m), h.report.score as f64))).collect());
+    gauge("availability_24h", "Share of reads answered in the last 24 hours", miners.iter().filter_map(|m| health.get(&m.id).and_then(|h| h.availability_24h).map(|a| (lab(m), a))).collect());
+    let f = e.fleet();
+    gauge("fleet_hashrate_ghs", "Total hashrate of the fleet", vec![(String::new(), f.hashrate)]);
+    gauge("fleet_power_watts", "Total power of the fleet", vec![(String::new(), f.power)]);
+    gauge("fleet_online", "Miners answering", vec![(String::new(), f.online as f64)]);
+    gauge("fleet_miners", "Miners in AxeMobile", vec![(String::new(), f.total as f64)]);
+    if let Some(p) = e.price.read().unwrap().as_ref() {
+        gauge("electricity_price_kwh", "Current electricity price per kWh", vec![(String::new(), p.value)]);
+    }
+    Ok(([(header::CONTENT_TYPE, "text/plain; version=0.0.4; charset=utf-8")], out).into_response())
+}
+
 // ---------- scan
 
 async fn scan_info(State(e): State<Shared>) -> R<Value> {
@@ -479,9 +721,16 @@ async fn put_settings(State(e): State<Shared>, Json(b): Json<HashMap<String, Val
             Value::Bool(x) => (if x { "1" } else { "0" }).into(),
             other => other.to_string(),
         };
-        // the UI never gets the password back, so empty means "keep it"
-        if k == "node_pass" && s.is_empty() {
-            continue;
+        // the UI never gets secrets back: empty means "keep it", and a
+        // special value clears it; the web password has its own route
+        if crate::SECRETS.contains(&k.as_str()) {
+            if k == "web_pass" || s.is_empty() {
+                continue;
+            }
+            if s == "__clear__" {
+                e.db.set_setting(&k, "")?;
+                continue;
+            }
         }
         e.db.set_setting(&k, &s)?;
     }
@@ -491,11 +740,14 @@ async fn put_settings(State(e): State<Shared>, Json(b): Json<HashMap<String, Val
 }
 
 /// Settings without secrets: the RPC password becomes `node_pass_set`.
+/// Settings without secrets: each secret comes back empty, with `<key>_set`.
 fn public_settings(e: &Engine) -> HashMap<String, String> {
     let mut s = e.settings();
-    let set = s.remove("node_pass").is_some_and(|p| !p.is_empty());
-    s.insert("node_pass".into(), String::new());
-    s.insert("node_pass_set".into(), if set { "1" } else { "0" }.into());
+    for k in crate::SECRETS {
+        let set = s.remove(*k).is_some_and(|p| !p.is_empty());
+        s.insert(k.to_string(), String::new());
+        s.insert(format!("{k}_set"), if set { "1" } else { "0" }.into());
+    }
     s
 }
 
@@ -507,7 +759,7 @@ async fn export(State(e): State<Shared>) -> R<Value> {
         .map(|m| json!({"ip": m.ip, "name": m.name, "kind": m.kind, "model": m.model}))
         .collect();
     let mut settings = e.settings();
-    settings.retain(|k, _| k != "node_pass" && !e.is_fixed(k));
+    settings.retain(|k, _| !crate::SECRETS.contains(&k.as_str()) && !e.is_fixed(k));
     Ok(Json(json!({"app": "axemobile", "version": 2, "miners": miners, "settings": settings})))
 }
 
@@ -549,7 +801,7 @@ async fn import(State(e): State<Shared>, Json(b): Json<ImportBody>) -> R<Value> 
         added += 1;
     }
     for (k, v) in b.settings {
-        if crate::DEFAULTS.iter().any(|(d, _)| *d == k) && !e.is_fixed(&k) {
+        if crate::DEFAULTS.iter().any(|(d, _)| *d == k) && !e.is_fixed(&k) && !crate::SECRETS.contains(&k.as_str()) {
             e.db.set_setting(&k, &v)?;
         }
     }
@@ -626,7 +878,7 @@ async fn leaderboard(State(e): State<Shared>) -> R<Value> {
 /// Read-only fleet summary for desktop widgets (the macOS WidgetKit widget
 /// reads it from 127.0.0.1). No writes, no miner details beyond the basics.
 pub fn widget_router(engine: Shared) -> Router {
-    Router::new().route("/api/widget", get(widget)).with_state(engine)
+    Router::new().route("/api/widget", get(widget)).route("/metrics", get(metrics)).with_state(engine)
 }
 
 async fn widget(State(e): State<Shared>) -> R<Value> {

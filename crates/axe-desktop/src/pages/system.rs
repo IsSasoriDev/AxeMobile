@@ -247,7 +247,7 @@ fn export_backup(app: &mut App) {
         .collect();
     let mut settings = app.engine.settings();
     settings.remove("game");
-    let data = serde_json::json!({"app": "axemobile", "version": 2, "miners": miners, "settings": settings, "game": app.game.save()});
+    let data = serde_json::json!({"app": "axemobile", "version": 2, "miners": miners, "settings": settings});
     let _ = std::fs::create_dir_all(sys::exports_dir());
     let file = rfd::FileDialog::new()
         .set_directory(sys::exports_dir())

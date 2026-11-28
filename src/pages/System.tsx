@@ -16,6 +16,7 @@ export default function System() {
   const toast = useToast();
   const [s, setS] = useState<SettingsResp | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
+  const [pw, setPw] = useState("");
   const file = useRef<HTMLInputElement>(null);
 
   const load = async () => {
@@ -157,6 +158,37 @@ export default function System() {
             <button className="btn alt" onClick={() => file.current?.click()}><Upload /> Import</button>
             <input ref={file} type="file" accept="application/json,.json" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && importData(e.target.files[0])} />
           </div>
+        </div>
+      </div>
+
+      <div className="grid g2 mb">
+        <div className="card">
+          <h3>Web login</h3>
+          <p className="meta" style={{ marginTop: 0 }}>
+            {form.web_pass_set === "1"
+              ? "This web UI asks for a password. Changing it logs out every other browser."
+              : "Anyone who can reach this page can use it. On Umbrel that's already behind Umbrel's own login; set a password if you reach AxeMobile some other way (Docker, Tailscale, a port forward)."}
+          </p>
+          <div className="inline">
+            <input type="password" value={pw} onChange={(e) => setPw(e.target.value)} placeholder={form.web_pass_set === "1" ? "new password" : "at least 8 characters"} autoComplete="new-password" />
+            <button className="btn" disabled={pw.length < 8} onClick={async () => {
+              try { await api("/password", { body: { password: pw } }); setPw(""); toast("Password set", "ok"); load(); } catch (e: any) { toast(e.message, "err"); }
+            }}>{form.web_pass_set === "1" ? "Change" : "Set password"}</button>
+            {form.web_pass_set === "1" && (
+              <ConfirmButton className="btn alt" confirm="Remove the password?" onConfirm={async () => {
+                try { await api("/password", { body: { password: "" } }); toast("Password removed", "ok"); load(); } catch (e: any) { toast(e.message, "err"); }
+              }}>Remove</ConfirmButton>
+            )}
+          </div>
+        </div>
+        <div className="card">
+          <h3>Prometheus</h3>
+          <label className="switch" style={{ marginTop: 0 }}>
+            <div><b>Metrics endpoint</b><span>Every miner's numbers in Prometheus format, for Grafana and friends.</span></div>
+            <input type="checkbox" className="tg" checked={form.metrics !== "0"} onChange={(e) => put({ metrics: e.target.checked ? "1" : "0" })} />
+          </label>
+          <p className="note mono" style={{ userSelect: "all" }}>{window.location.origin}/metrics</p>
+          <p className="note">Scrape it every 30 s or so. With a web password set, add the session cookie or scrape from inside your network on the server's own port.</p>
         </div>
       </div>
 

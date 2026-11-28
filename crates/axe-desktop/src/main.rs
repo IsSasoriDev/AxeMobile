@@ -5,9 +5,9 @@
 
 mod app;
 mod blackhole;
+mod achievements;
 mod fmt;
 mod fonts;
-mod game;
 mod jobs;
 mod pages;
 mod palette;
@@ -37,6 +37,8 @@ fn main() -> eframe::Result {
     rt.spawn(engine.clone().run_poller());
     rt.spawn(engine.clone().run_market());
     rt.spawn(engine.clone().run_firmware());
+    rt.spawn(axe_core::alerts::run(engine.clone()));
+    rt.spawn(axe_core::automation::run(engine.clone()));
     rt.spawn(axe_core::pool::supervise(engine.clone()));
     // read-only summary for the macOS widget (and anything else local)
     let wr = axe_core::api::widget_router(engine.clone());

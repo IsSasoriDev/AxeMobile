@@ -2,7 +2,7 @@ use eframe::egui::{self, Color32, RichText, Stroke, Vec2};
 
 use crate::app::App;
 use crate::fmt;
-use crate::game::{self, Rarity};
+use crate::achievements::{self as game, Rarity};
 use crate::theme::alpha;
 use crate::widgets::{self as w, bold};
 
@@ -34,7 +34,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
         ui.label(RichText::new(format!("{unlocked}/{} achievements", game::ACHIEVEMENTS.len())).color(p.dim));
     });
     let mut tab = app.st.lb;
-    w::seg(ui, &p, &mut tab, &[(LbTab::Shares, "Best shares"), (LbTab::Miners, "Miners"), (LbTab::Cave, "The Cave"), (LbTab::Achievements, "Achievements")], false);
+    w::seg(ui, &p, &mut tab, &[(LbTab::Shares, "Best shares"), (LbTab::Miners, "Miners"), (LbTab::Achievements, "Achievements")], false);
     app.st.lb = tab;
     ui.add_space(14.0);
 
@@ -65,24 +65,6 @@ pub fn show(app: &mut App, ui: &mut egui::Ui) {
                 for (i, m) in ms.iter().enumerate() {
                     let blocks = if m.row.blocks > 0 { format!(" · {} block(s)!", m.row.blocks) } else { String::new() };
                     row(ui, &p, i + 1, &m.name(), &format!("{}{blocks}", m.row.model), &fmt::diff(m.best()), i == 0);
-                }
-            });
-        }
-        LbTab::Cave => {
-            let g = app.game.clone();
-            w::cols(ui, 3, 14.0, |i, ui| match i {
-                0 => w::stat(ui, &p, "Richest moment", &format!("{:.1}", g.best_balance), "Cave BTC", "highest balance you held", Some(p.warn)),
-                1 => w::stat(ui, &p, "Total earned", &format!("{:.1}", g.earned), "Cave BTC", "from digs and sales", None),
-                _ => w::stat(ui, &p, "Legendary finds", &format!("{}", g.legendary), "", &format!("of {} ores dug", g.total_mined), None),
-            });
-            ui.add_space(14.0);
-            w::card(ui, &p, |ui| {
-                w::h3(ui, &p, "Collection");
-                ui.add_space(6.0);
-                let mut ores: Vec<(&game::Ore, u64)> = game::ORES.iter().map(|o| (o, g.inventory.get(o.id).copied().unwrap_or(0))).collect();
-                ores.sort_by(|a, b| b.0.value.partial_cmp(&a.0.value).unwrap());
-                for (i, (o, n)) in ores.iter().enumerate() {
-                    row(ui, &p, i + 1, o.name, o.rarity.name(), &format!("× {n}"), false);
                 }
             });
         }

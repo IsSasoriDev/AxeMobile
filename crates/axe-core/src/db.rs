@@ -20,8 +20,17 @@ CREATE TABLE IF NOT EXISTS miners(
   session   TEXT NOT NULL DEFAULT '',
   best_diff REAL NOT NULL DEFAULT 0,
   blocks    INTEGER NOT NULL DEFAULT 0,
-  added_at  INTEGER NOT NULL
+  added_at  INTEGER NOT NULL,
+  grp       TEXT NOT NULL DEFAULT ''
 );
+CREATE TABLE IF NOT EXISTS backups(
+  id       INTEGER PRIMARY KEY,
+  miner_id INTEGER NOT NULL,
+  ts       INTEGER NOT NULL,
+  note     TEXT NOT NULL DEFAULT '',
+  data     TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS backups_miner ON backups(miner_id, ts);
 CREATE TABLE IF NOT EXISTS samples(
   miner_id INTEGER NOT NULL,
   ts       INTEGER NOT NULL,
@@ -105,6 +114,19 @@ pub struct MinerRow {
     pub best_diff: f64,
     pub blocks: i64,
     pub added_at: i64,
+    /// group / room, empty for none
+    pub grp: String,
+}
+
+/// A saved copy of a miner's pools and tuning.
+#[derive(Debug, Clone, Serialize)]
+pub struct Backup {
+    pub id: i64,
+    pub miner_id: i64,
+    pub ts: i64,
+    pub note: String,
+    #[serde(skip)]
+    pub data: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +183,13 @@ pub fn now() -> i64 {
 
 /// Adds the columns newer versions need to tables an older AxeMobile made.
 fn migrate(c: &Connection) -> Result<()> {
+    let cols = |t: &str| -> Result<Vec<String>> {
+        Ok(c.prepare(&format!("SELECT name FROM pragma_table_info('{t}')"))?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
+    };
+    let miner_cols = cols("miners")?;
+    if !miner_cols.is_empty() && !miner_cols.iter().any(|x| x == "grp") {
+        c.execute_batch("ALTER TABLE miners ADD COLUMN grp TEXT NOT NULL DEFAULT ''")?;
+    }
     let has_hourly: bool = c.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name='hourly'", [], |r| r.get::<_, i64>(0))? > 0;
     if has_hourly {
         let cols: Vec<String> = c
@@ -206,10 +235,11 @@ fn miner_from(r: &rusqlite::Row) -> rusqlite::Result<MinerRow> {
         best_diff: r.get(6)?,
         blocks: r.get(7)?,
         added_at: r.get(8)?,
+        grp: r.get(9)?,
     })
 }
 
-const MINER_COLS: &str = "id, ip, name, kind, model, session, best_diff, blocks, added_at";
+const MINER_COLS: &str = "id, ip, name, kind, model, session, best_diff, blocks, added_at, grp";
 
 impl Db {
     pub fn open(path: &Path) -> Result<Self> {
@@ -275,6 +305,69 @@ impl Db {
         Ok(())
     }
 
+    pub fn set_group(&self, id: i64, grp: &str) -> Result<()> {
+        self.c().execute("UPDATE miners SET grp=? WHERE id=?", params![grp, id])?;
+        Ok(())
+    }
+
+    /// Group names in use, sorted.
+    pub fn groups(&self) -> Result<Vec<String>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT DISTINCT grp FROM miners WHERE grp <> '' ORDER BY grp COLLATE NOCASE")?;
+        let rows = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    // ---------- config backups
+
+    pub fn add_backup(&self, miner_id: i64, note: &str, data: &str) -> Result<i64> {
+        let c = self.c();
+        c.execute("INSERT INTO backups(miner_id, ts, note, data) VALUES(?,?,?,?)", params![miner_id, now(), note, data])?;
+        let id = c.last_insert_rowid();
+        // keep the newest 30 per miner
+        c.execute(
+            "DELETE FROM backups WHERE miner_id=?1 AND id NOT IN (SELECT id FROM backups WHERE miner_id=?1 ORDER BY id DESC LIMIT 30)",
+            [miner_id],
+        )?;
+        Ok(id)
+    }
+
+    pub fn backups(&self, miner_id: i64) -> Result<Vec<Backup>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT id, miner_id, ts, note, data FROM backups WHERE miner_id=? ORDER BY id DESC")?;
+        let rows = st
+            .query_map([miner_id], |r| Ok(Backup { id: r.get(0)?, miner_id: r.get(1)?, ts: r.get(2)?, note: r.get(3)?, data: r.get(4)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn backup(&self, id: i64) -> Result<Option<Backup>> {
+        let c = self.c();
+        Ok(c.query_row("SELECT id, miner_id, ts, note, data FROM backups WHERE id=?", [id], |r| {
+            Ok(Backup { id: r.get(0)?, miner_id: r.get(1)?, ts: r.get(2)?, note: r.get(3)?, data: r.get(4)? })
+        })
+        .optional()?)
+    }
+
+    /// When the newest backup of this miner was made, 0 for never.
+    pub fn last_backup(&self, miner_id: i64) -> Result<i64> {
+        Ok(self.c().query_row("SELECT COALESCE(MAX(ts), 0) FROM backups WHERE miner_id=?", [miner_id], |r| r.get(0))?)
+    }
+
+    /// Events of one kind since `since` (id, miner, ts, message), oldest first.
+    pub fn events_after(&self, after_id: i64, limit: i64) -> Result<Vec<Event>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT id, miner_id, ts, kind, message FROM events WHERE id > ? ORDER BY id LIMIT ?")?;
+        let rows = st
+            .query_map(params![after_id, limit], |r| Ok(Event { id: r.get(0)?, miner_id: r.get(1)?, ts: r.get(2)?, kind: r.get(3)?, message: r.get(4)? }))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn last_event_id(&self) -> Result<i64> {
+        Ok(self.c().query_row("SELECT COALESCE(MAX(id), 0) FROM events", [], |r| r.get(0))?)
+    }
+
     pub fn set_identity(&self, id: i64, kind: &str, model: &str) -> Result<()> {
         self.c()
             .execute("UPDATE miners SET kind=?, model=? WHERE id=?", params![kind, model, id])?;
@@ -301,6 +394,7 @@ impl Db {
         c.execute("DELETE FROM events WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM best_shares WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM reboots WHERE miner_id=?", [id])?;
+        c.execute("DELETE FROM backups WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM miners WHERE id=?", [id])?;
         Ok(())
     }
