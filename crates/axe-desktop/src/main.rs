@@ -4,6 +4,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app;
+mod selfupdate;
 mod blackhole;
 mod achievements;
 mod fmt;
@@ -39,6 +40,7 @@ fn main() -> eframe::Result {
     rt.spawn(engine.clone().run_firmware());
     rt.spawn(axe_core::alerts::run(engine.clone()));
     rt.spawn(axe_core::automation::run(engine.clone()));
+    rt.spawn(axe_core::ha::run(engine.clone()));
     rt.spawn(axe_core::pool::supervise(engine.clone()));
     // read-only summary for the macOS widget (and anything else local)
     let wr = axe_core::api::widget_router(engine.clone());

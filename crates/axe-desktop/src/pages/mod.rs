@@ -19,6 +19,7 @@ mod pools;
 pub mod reports;
 mod swarm;
 mod system;
+mod tuner_ui;
 mod tuning;
 
 pub const RANGES: [(&str, &str); 5] = [("1h", "1H"), ("6h", "6H"), ("24h", "24H"), ("7d", "7D"), ("30d", "30D")];
@@ -109,6 +110,10 @@ pub struct State {
     /// Swarm: group filter ("" all, "-" none) and the "set group" dialog
     pub group_filter: String,
     pub set_group: Option<(Vec<i64>, String)>,
+    /// tuner start/apply and firmware update starts
+    pub tuner_job: Option<Job<Result<String, String>>>,
+    /// Home Assistant settings being edited
+    pub ha: Option<HashMap<String, String>>,
 }
 
 impl State {
@@ -140,6 +145,8 @@ impl State {
             backup_job: None,
             group_filter: String::new(),
             set_group: None,
+            tuner_job: None,
+            ha: None,
         }
     }
 }

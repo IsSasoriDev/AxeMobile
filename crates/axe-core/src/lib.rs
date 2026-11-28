@@ -9,12 +9,15 @@ pub mod automation;
 pub mod backup;
 pub mod db;
 pub mod firmware;
+pub mod ha;
 pub mod health;
 pub mod market;
 pub mod miner;
+pub mod ota;
 pub mod pool;
 pub mod prices;
 pub mod report;
+pub mod tuner;
 
 use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, UdpSocket};
@@ -92,10 +95,16 @@ pub struct Engine {
     pub price: RwLock<Option<prices::Price>>,
     /// web UI login sessions (cookie values)
     pub sessions: RwLock<HashSet<String>>,
+    /// Home Assistant / MQTT connection
+    pub ha: RwLock<ha::Status>,
+    /// firmware update progress per miner
+    pub ota: RwLock<HashMap<i64, ota::Progress>>,
+    /// the efficiency tuner's current or last run
+    pub tuner: RwLock<Option<tuner::Run>>,
 }
 
 /// Settings that are never sent back to the UI or put in a backup file.
-pub const SECRETS: &[&str] = &["node_pass", "alert_telegram_token", "alert_discord", "alert_ntfy", "price_token", "web_pass"];
+pub const SECRETS: &[&str] = &["node_pass", "alert_telegram_token", "alert_discord", "alert_ntfy", "price_token", "web_pass", "mqtt_pass"];
 
 /// A miner's health check plus the numbers behind it.
 #[derive(Debug, Clone, Serialize)]
@@ -158,6 +167,15 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // web UI password (salt$hash), empty for none
     ("web_pass", ""),
     ("metrics", "1"),
+    // Home Assistant over MQTT
+    ("ha_enabled", "0"),
+    ("mqtt_host", ""),
+    ("mqtt_port", "1883"),
+    ("mqtt_user", ""),
+    ("mqtt_pass", ""),
+    ("ha_prefix", "homeassistant"),
+    // skip AxeForge miners that talk to Home Assistant themselves
+    ("ha_skip_own", "1"),
     ("pool_enabled", "0"),
     ("pool_port", "3334"),
     ("pool_address", ""),
@@ -183,6 +201,9 @@ impl Engine {
             auto: RwLock::new(HashMap::new()),
             price: RwLock::new(None),
             sessions: RwLock::new(HashSet::new()),
+            ha: RwLock::new(ha::Status::default()),
+            ota: RwLock::new(HashMap::new()),
+            tuner: RwLock::new(None),
         })
     }
 
@@ -464,7 +485,7 @@ impl Engine {
                 last = 0;
             } else if db::now() - last >= 6 * 3600 {
                 last = db::now();
-                for repo in firmware::REPOS {
+                for repo in firmware::REPOS.into_iter().chain([firmware::APP_REPO]) {
                     match firmware::fetch(&self.client, repo).await {
                         Ok(r) => {
                             self.firmware.write().unwrap().insert(repo, r);

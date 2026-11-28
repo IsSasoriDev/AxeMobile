@@ -5,6 +5,7 @@ import { useApp, type Theme } from "@/App";
 import { ConfirmButton } from "@/components/bits";
 import { useToast } from "@/components/Toast";
 import { displayName } from "@/format";
+import { usePoll } from "@/hooks";
 
 interface SettingsResp {
   settings: Record<string, string>;
@@ -17,6 +18,8 @@ export default function System() {
   const [s, setS] = useState<SettingsResp | null>(null);
   const [form, setForm] = useState<Record<string, string>>({});
   const [pw, setPw] = useState("");
+  const ha = usePoll(() => api<{ connected: boolean; error: string; miners: number; skipped: number }>("/ha"), 10000);
+  const fw = usePoll(() => api<{ app: { tag: string; url: string } | null; version: string }>("/firmware"), 300000);
   const file = useRef<HTMLInputElement>(null);
 
   const load = async () => {
@@ -143,10 +146,10 @@ export default function System() {
         <div className="card">
           <h3>Database</h3>
           <div className="kv">
-            <div>Miners</div><div>{overview?.fleet.total ?? "–"}</div>
-            <div>Recent samples</div><div>{s ? s.db.samples.toLocaleString() : "–"}</div>
-            <div>Hourly averages</div><div>{s ? s.db.hourly.toLocaleString() : "–"}</div>
-            <div>Events</div><div>{s ? s.db.events.toLocaleString() : "–"}</div>
+            <div>Miners</div><div>{overview?.fleet.total ?? "â€“"}</div>
+            <div>Recent samples</div><div>{s ? s.db.samples.toLocaleString() : "â€“"}</div>
+            <div>Hourly averages</div><div>{s ? s.db.hourly.toLocaleString() : "â€“"}</div>
+            <div>Events</div><div>{s ? s.db.events.toLocaleString() : "â€“"}</div>
           </div>
           <p className="note">Everything is stored locally in one SQLite file. Full detail is kept for two days, hourly averages for a year.</p>
         </div>
@@ -158,6 +161,62 @@ export default function System() {
             <button className="btn alt" onClick={() => file.current?.click()}><Upload /> Import</button>
             <input ref={file} type="file" accept="application/json,.json" style={{ display: "none" }} onChange={(e) => e.target.files?.[0] && importData(e.target.files[0])} />
           </div>
+        </div>
+      </div>
+
+      <div className="grid g2 mb">
+        <div className="card">
+          <h3>Home Assistant {ha.data && (ha.data.connected ? <span className="pill good">connected</span> : form.ha_enabled === "1" ? <span className="pill still bad">not connected</span> : null)}</h3>
+          <p className="meta" style={{ marginTop: 0 }}>
+            Every miner shows up in Home Assistant through MQTT discovery, with its numbers, health and firmware, and buttons to restart, back up, pick a power mode and
+            update. AxeForge miners also get quiet hours and heater mode. Needs an MQTT broker, like the Mosquitto add-on.
+          </p>
+          <label className="switch" style={{ marginTop: 0 }}>
+            <div><b>Send to Home Assistant</b><span>{ha.data?.connected ? `${ha.data.miners} miner${ha.data.miners === 1 ? "" : "s"}${ha.data.skipped ? `, ${ha.data.skipped} skipped (they talk to Home Assistant themselves)` : ""}` : ha.data?.error || "off"}</span></div>
+            <input type="checkbox" className="tg" checked={form.ha_enabled === "1"} onChange={(e) => put({ ha_enabled: e.target.checked ? "1" : "0" })} />
+          </label>
+          <div className="row">
+            <div style={{ gridColumn: "span 2" }}>
+              <label className="f">MQTT broker</label>
+              <input value={form.mqtt_host ?? ""} onChange={(e) => setForm({ ...form, mqtt_host: e.target.value })} placeholder="192.168.1.20 or homeassistant.local" />
+            </div>
+            <div>
+              <label className="f">Port</label>
+              <input value={form.mqtt_port ?? ""} onChange={(e) => setForm({ ...form, mqtt_port: e.target.value })} />
+            </div>
+          </div>
+          <div className="row">
+            <div>
+              <label className="f">User</label>
+              <input value={form.mqtt_user ?? ""} onChange={(e) => setForm({ ...form, mqtt_user: e.target.value })} autoComplete="off" />
+            </div>
+            <div>
+              <label className="f">Password</label>
+              <input type="password" value={form.mqtt_pass ?? ""} onChange={(e) => setForm({ ...form, mqtt_pass: e.target.value })} placeholder={form.mqtt_pass_set === "1" ? "saved" : ""} autoComplete="new-password" />
+            </div>
+            <div>
+              <label className="f">Discovery prefix</label>
+              <input value={form.ha_prefix ?? ""} onChange={(e) => setForm({ ...form, ha_prefix: e.target.value })} />
+            </div>
+          </div>
+          <label className="switch">
+            <div><b>Skip AxeForge miners with their own MQTT</b><span>AxeForge 1.5.1 and later can talk to Home Assistant by itself. This avoids having them twice.</span></div>
+            <input type="checkbox" className="tg" checked={form.ha_skip_own !== "0"} onChange={(e) => put({ ha_skip_own: e.target.checked ? "1" : "0" })} />
+          </label>
+          <div className="btns" style={{ marginTop: 10 }}>
+            <button className="btn" onClick={() => put({ mqtt_host: form.mqtt_host ?? "", mqtt_port: form.mqtt_port ?? "1883", mqtt_user: form.mqtt_user ?? "", mqtt_pass: form.mqtt_pass ?? "", ha_prefix: form.ha_prefix ?? "homeassistant" })}>Save</button>
+          </div>
+        </div>
+        <div className="card">
+          <h3>AxeMobile updates</h3>
+          {fw.data?.app ? (
+            <>
+              <div className="big warn">{fw.data.app.tag}</div>
+              <p className="meta">A new AxeMobile is out (you have {fw.data.version}). On Umbrel, update it from the app store; with Docker, pull the new image. <a href="#" onClick={(e) => { e.preventDefault(); openExternal(fw.data!.app!.url); }}>What's new</a></p>
+            </>
+          ) : (
+            <p className="meta" style={{ marginTop: 0 }}>You're on {__APP_VERSION__}, the newest AxeMobile known. It checks GitHub every 6 hours along with miner firmware.</p>
+          )}
         </div>
       </div>
 

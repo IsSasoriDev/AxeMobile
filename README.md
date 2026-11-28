@@ -76,6 +76,24 @@ optional daily summary of the fleet.
   fleet or one group, and give each miner its own settings back afterwards.
 - *Electricity prices* from Nord Pool, aWATTar or Tibber can slow the fleet down while power is expensive.
 
+**Home Assistant.** Every miner (Bitaxe, NerdAxe, NerdQaxe, on AxeForge or stock firmware) shows up in
+Home Assistant through MQTT discovery. You get its numbers, health and firmware, and buttons to restart,
+back up, pick a power mode (Auto, Full, Eco, Low) and update the firmware. AxeForge miners also get
+quiet hours and heater mode. AxeForge 1.5.1 miners that already talk to Home Assistant themselves are
+skipped, so nothing shows up twice.
+
+**Firmware updates.** Update one miner or the whole fleet from AxeMobile. AxeForge miners (any board)
+update themselves from GitHub. Stock Bitaxe firmware gets `esp-miner.bin` from bitaxeorg, and stock
+NerdAxe / NerdQAxe firmware gets the file for its exact board from shufps. Miners go one at a time:
+each has to come back mining on the new version before the next starts.
+
+**Efficiency tuner.** Tries a few clock and core voltage pairs at and below a miner's current setting,
+measures each, and shows which gives the best J/TH while still hashing at full speed. Works on stock
+firmware too. Nothing changes for good until you pick a result.
+
+**Updates for AxeMobile itself.** The desktop app checks GitHub for new releases. On Windows it can
+install them by itself; on macOS and Linux it downloads them for you.
+
 **Groups.** Put miners in groups (rooms, shelves, owners). Each group gets its own totals, and schedules
 can target one.
 

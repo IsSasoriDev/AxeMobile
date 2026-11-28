@@ -160,6 +160,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
     ui.add_space(14.0);
 
     // health check and longer uptime
+    super::tuner_ui::firmware_progress(app, ui, Some(id));
+    let mut fw_update = false;
     w::cols(ui, 2, 14.0, |i, ui| {
         w::card(ui, &p, |ui| {
             ui.set_min_height(150.0);
@@ -172,6 +174,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
                     Some(h) => w::issue_list(ui, &p, &h.report.issues, "Nothing to fix. It's running well."),
                     None => {
                         ui.label(RichText::new("Checking…").color(p.dim));
+                    }
+                }
+                if let Some(u) = health.as_ref().and_then(|h| h.update.clone()).filter(|_| online) {
+                    ui.add_space(6.0);
+                    if w::confirm_button(ui, &p, true, &format!("Update firmware to {}", u.latest), "Start the update?") {
+                        fw_update = true;
                     }
                 }
             } else {
@@ -251,6 +259,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
         });
     });
     ui.add_space(14.0);
+
+    if fw_update {
+        super::tuner_ui::start_update(app, ctx, vec![id]);
+    }
 
     // config backups
     let backups = app.engine.db.backups(id).unwrap_or_default();

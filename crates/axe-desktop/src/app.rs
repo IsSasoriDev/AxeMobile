@@ -103,6 +103,11 @@ pub struct App {
     shown_page: Page,
     page_at: f64,
     pub palette: Option<crate::palette::Palette>,
+    /// a newer AxeMobile on GitHub
+    pub app_update: Option<crate::selfupdate::Available>,
+    update_check: Option<Job<Result<Option<crate::selfupdate::Available>, String>>>,
+    update_checked: f64,
+    pub update_install: Option<Job<Result<std::path::PathBuf, String>>>,
 }
 
 fn load_tex(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
@@ -163,6 +168,10 @@ impl App {
             shown_page: Page::Dashboard,
             page_at: -10.0,
             palette: None,
+            app_update: None,
+            update_check: None,
+            update_checked: -1e9,
+            update_install: None,
         }
     }
 
@@ -367,6 +376,75 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
         }
     }
 
+    // ---------------------------------------------------------------- updates
+
+    /// "off", "notify" (default) or "auto" (Windows installs by itself).
+    pub fn update_mode(&self) -> String {
+        let m = self.setting("app_update");
+        if m.is_empty() { "notify".into() } else { m }
+    }
+
+    /// Checks GitHub 20 s after start and then every 6 hours.
+    pub fn check_for_update(&mut self, ctx: &egui::Context) {
+        if self.update_check.is_some() {
+            return;
+        }
+        self.update_checked = self.wall();
+        let http = self.engine.client.http().clone();
+        self.update_check = Some(self.spawn(ctx, async move { crate::selfupdate::check(&http).await.map_err(|e| e.to_string()) }));
+    }
+
+    pub fn install_update(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.app_update.clone() else { return };
+        if self.update_install.is_some() {
+            return;
+        }
+        let http = self.engine.client.http().clone();
+        self.toast(format!("Downloading AxeMobile {}…", a.version), Tone::Info);
+        self.update_install = Some(self.spawn(ctx, async move { crate::selfupdate::download(&http, &a).await.map_err(|e| e.to_string()) }));
+    }
+
+    fn self_update(&mut self, ctx: &egui::Context, now: f64) {
+        let mode = self.update_mode();
+        let first = self.update_checked < 0.0 && now > 20.0;
+        if mode != "off" && (first || now - self.update_checked > 6.0 * 3600.0) {
+            self.check_for_update(ctx);
+        }
+        if let Some(r) = crate::jobs::poll(&mut self.update_check) {
+            match r {
+                Ok(found) => {
+                    let new = found.is_some() && self.app_update.as_ref().map(|a| &a.version) != found.as_ref().map(|a| &a.version);
+                    self.app_update = found;
+                    if new {
+                        if mode == "auto" && cfg!(windows) {
+                            self.install_update(ctx);
+                        } else if let Some(a) = &self.app_update {
+                            let v = a.version.clone();
+                            if self.setting("notify") != "0" {
+                                sys::notify("AxeMobile update", &format!("AxeMobile {v} is out."));
+                            }
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        if let Some(r) = crate::jobs::poll(&mut self.update_install) {
+            match r.and_then(|p| crate::selfupdate::install(&p).map(|_| p).map_err(|e| e.to_string())) {
+                Ok(p) => {
+                    if cfg!(windows) {
+                        // the installer takes over from here and starts the new version
+                        self.quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.toast(format!("Downloaded {}. Open it to finish the update.", p.display()), Tone::Ok);
+                    }
+                }
+                Err(e) => self.toast(format!("Update failed: {e}"), Tone::Err),
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- frame
 
     fn nav(&mut self, ui: &mut egui::Ui) {
@@ -504,6 +582,14 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
                     }
                     ui.add_space(10.0);
                 }
+                if let Some(a) = self.app_update.clone() {
+                    let label = if self.update_install.is_some() { "Updating…".to_string() } else { format!("Update to {}", a.version) };
+                    if w::button(ui, &p, w::Kind::Primary, true, &label).on_hover_text("Download and install the new AxeMobile").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.install_update(&ctx);
+                    }
+                    ui.add_space(6.0);
+                }
                 ui.label(RichText::new(format!("AxeMobile {VERSION}")).size(11.5).color(p.dim));
             });
         });
@@ -602,6 +688,7 @@ impl eframe::App for App {
             }
         }
         self.refresh(now);
+        self.self_update(ctx, now);
         self.check_achievements(now);
         self.update_tray(now);
         let msgs = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();

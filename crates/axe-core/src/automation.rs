@@ -114,6 +114,13 @@ pub fn local_now(e: &Engine) -> (u8, i64) {
 
 /// The mode a miner should be in right now, and why.
 pub fn wanted(e: &Engine, m: &MinerRow) -> (Mode, String) {
+    // a mode set by hand (or by Home Assistant) wins over everything
+    match e.setting(&format!("mode_override_{}", m.id)).as_str() {
+        "full" => return (Mode::Full, "set by hand".into()),
+        "eco" => return (Mode::Eco, "set by hand".into()),
+        "low" => return (Mode::Low, "set by hand".into()),
+        _ => {}
+    }
     let (wd, min) = local_now(e);
     let mut best = (Mode::Full, String::new());
     for w in windows(e) {
@@ -213,6 +220,12 @@ pub async fn tick(e: &Arc<Engine>) {
     let backup = e.setting("ar_backup_pool");
 
     for m in &miners {
+        // leave a miner alone while its firmware updates or the tuner runs on it
+        let busy = e.ota.read().unwrap().get(&m.id).is_some_and(|p| p.running)
+            || e.tuner.read().unwrap().as_ref().is_some_and(|r| r.running && r.miner_id == m.id);
+        if busy {
+            continue;
+        }
         let live = e.live_of(m.id);
         let mut st = e.auto.read().unwrap().get(&m.id).cloned().unwrap_or_default();
         st.restarts.retain(|t| now - t < 86_400);

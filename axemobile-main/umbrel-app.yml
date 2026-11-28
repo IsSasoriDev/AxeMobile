@@ -72,6 +72,15 @@ releaseNotes: >-
 
   - Phone alerts through Telegram, Discord or ntfy, with a daily summary.
 
+  - Home Assistant: every miner through MQTT discovery, with restart,
+  backup, power mode and firmware update, plus AxeForge's quiet hours and
+  heater mode.
+
+  - Firmware updates from AxeMobile, one miner or the whole fleet, for
+  AxeForge and stock Bitaxe and NerdQAxe firmware.
+
+  - An efficiency tuner that finds the best J/TH setting for a miner.
+
   - Groups for rooms or shelves, with their own totals.
 
   - Every miner's pools and tuning are backed up daily. Restore them, or copy

@@ -5,6 +5,7 @@ import { api, type Miner } from "@/api";
 import { useApp } from "@/App";
 import { ConfirmButton, Dot, KindTag, LoginDialog, Modal, StatusPill } from "@/components/bits";
 import { ScoreBadge, UpdateTag } from "@/components/health";
+import { FirmwareProgress, startUpdate } from "@/components/Firmware";
 import { useToast } from "@/components/Toast";
 import { ago, diff, displayName, hashStr, num, tempTone, uptime } from "@/format";
 
@@ -293,6 +294,8 @@ export default function Swarm() {
         </div>
       )}
 
+      <FirmwareProgress miners={all} />
+
       <div className="card">
         <h3>
           Miners
@@ -363,6 +366,15 @@ export default function Swarm() {
           <button className="btn alt sm" onClick={() => setPoolFor(picked)}><Waves size={14} /> Set pool</button>
           <button className="btn alt sm" onClick={() => setGroupFor(picked)}><FolderInput size={14} /> Group</button>
           <ConfirmButton className="btn alt sm" confirm={`Restart ${sel.length}?`} onConfirm={restartPicked}><RotateCcw size={14} /> Restart</ConfirmButton>
+          {picked.some((m) => health[m.id]?.update) && (
+            <ConfirmButton className="btn alt sm" confirm={`Update ${picked.filter((m) => health[m.id]?.update).length}?`} onConfirm={async () => {
+              try {
+                await startUpdate(picked.filter((m) => health[m.id]?.update).map((m) => m.id));
+                toast("Updating, one miner at a time", "ok");
+                setSel([]);
+              } catch (e: any) { toast(e.message, "err"); }
+            }}>Update firmware</ConfirmButton>
+          )}
           <button className="btn alt sm" onClick={() => setSel([])}>Clear</button>
         </div>
       )}

@@ -104,6 +104,13 @@ pub fn router(engine: Shared, cfg: &Config) -> Router {
         .route("/login", post(login_web))
         .route("/logout", post(logout_web))
         .route("/session", get(session))
+        .route("/ha", get(ha_status))
+        .route("/firmware/update", post(firmware_update))
+        .route("/firmware/progress", get(firmware_progress))
+        .route("/miners/{id}/tune", post(tune_start))
+        .route("/tuner", get(tuner_status))
+        .route("/tuner/stop", post(tuner_stop))
+        .route("/tuner/apply", post(tuner_apply))
         .route("/password", post(set_password))
         .route("/metrics", get(metrics))
         .route("/history", get(fleet_history))
@@ -426,7 +433,8 @@ async fn fleet_health(State(e): State<Shared>) -> R<Vec<crate::MinerHealth>> {
 async fn firmware(State(e): State<Shared>) -> R<Value> {
     let fw = e.firmware.read().unwrap();
     let list: Vec<_> = crate::firmware::REPOS.iter().filter_map(|r| fw.get(r).cloned()).collect();
-    Ok(Json(json!({"enabled": e.setting("fw_check") != "0", "releases": list})))
+    let app = crate::firmware::app_update(fw.get(crate::firmware::APP_REPO));
+    Ok(Json(json!({"enabled": e.setting("fw_check") != "0", "releases": list, "app": app, "version": env!("CARGO_PKG_VERSION")})))
 }
 
 #[derive(Deserialize)]
@@ -613,6 +621,55 @@ async fn set_password(State(e): State<Shared>, Json(b): Json<PasswordBody>) -> R
         ss.insert(s.clone());
     }
     Ok(([(header::SET_COOKIE, session_cookie(&s, 30 * 86_400))], Json(json!({"ok": true, "required": true}))).into_response())
+}
+
+// ---------- Home Assistant, firmware updates, tuner
+
+async fn ha_status(State(e): State<Shared>) -> R<crate::ha::Status> {
+    Ok(Json(e.ha.read().unwrap().clone()))
+}
+
+async fn firmware_update(State(e): State<Shared>, Json(b): Json<BulkBody>) -> R<Value> {
+    if b.miners.is_empty() {
+        return Err(bad("pick at least one miner"));
+    }
+    crate::ota::start_many(&e, b.miners).await.map_err(|x| bad(&x.to_string()))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn firmware_progress(State(e): State<Shared>) -> R<Value> {
+    Ok(Json(json!(e.ota.read().unwrap().clone())))
+}
+
+#[derive(Deserialize, Default)]
+struct TuneBody {
+    #[serde(default)]
+    quick: bool,
+}
+
+async fn tune_start(State(e): State<Shared>, Path(id): Path<i64>, Json(b): Json<TuneBody>) -> R<Value> {
+    let m = miner(&e, id)?;
+    crate::tuner::start(&e, &m, b.quick).await.map_err(|x| bad(&x.to_string()))?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn tuner_status(State(e): State<Shared>) -> R<Value> {
+    Ok(Json(json!(e.tuner.read().unwrap().clone())))
+}
+
+async fn tuner_stop(State(e): State<Shared>) -> R<Value> {
+    crate::tuner::stop(&e);
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct ApplyStep {
+    step: usize,
+}
+
+async fn tuner_apply(State(e): State<Shared>, Json(b): Json<ApplyStep>) -> R<Value> {
+    let msg = crate::tuner::apply(&e, b.step).await.map_err(|x| bad(&x.to_string()))?;
+    Ok(Json(json!({"ok": true, "message": msg})))
 }
 
 // ---------- Prometheus
