@@ -296,10 +296,10 @@ impl eframe::App for Setup {
             Step::Welcome if !self.uninstall => {
                 if self.existing.is_some() {
                     ui.label(RichText::new("Time for an update.").font(bold(20.0)));
-                    ui.label(RichText::new("Your miners, their history and your Cave progress stay right where they are. This only swaps in the new version.").size(13.5).color(DIM));
+                    ui.label(RichText::new("Your miners, their history and your settings stay right where they are. This only swaps in the new version.").size(13.5).color(DIM));
                 } else {
                     ui.label(RichText::new("Every miner, one window.").font(bold(20.0)));
-                    ui.label(RichText::new("Live hashrate, temps and power for your Bitaxe, NerdAxe and NerdQaxe, on AxeForge or AxeOS. Swap pools, tune clocks, get a ping when something runs hot, and dig for Bitcoin ore in the Cave while you wait for that block.").size(13.5).color(DIM));
+                    ui.label(RichText::new("Live hashrate, temps and power for your Bitaxe, NerdAxe and NerdQaxe, on AxeForge or AxeOS. Swap pools, tune clocks, get a ping on your phone when something goes wrong, and let AxeMobile fix stuck miners by itself.").size(13.5).color(DIM));
                 }
                 ui.add_space(4.0);
                 ui.label(RichText::new("Installs just for you. No admin prompt, no account to make.").size(12.0).color(mix(DIM, CYAN, 0.35)));
@@ -319,7 +319,7 @@ impl eframe::App for Setup {
                 ui.label(RichText::new("Remove AxeMobile?").font(bold(20.0)));
                 ui.label(RichText::new("This removes the app, its shortcuts and its entry in Apps & features. Your miners keep running; nothing changes on them.").size(13.5).color(DIM));
                 ui.add_space(14.0);
-                Self::check(ui, &mut self.remove_data, "Also delete my data (miner list, history, Cave)");
+                Self::check(ui, &mut self.remove_data, "Also delete my data (miner list, history, settings)");
                 ui.add_space(16.0);
                 ui.horizontal(|ui| {
                     if Self::button(ui, "Uninstall", true, 170.0).clicked() {
