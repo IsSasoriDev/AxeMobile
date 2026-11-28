@@ -104,6 +104,12 @@ pub fn router(engine: Shared, cfg: &Config) -> Router {
         .route("/login", post(login_web))
         .route("/logout", post(logout_web))
         .route("/session", get(session))
+        .route("/stats/luck", get(stats_luck))
+        .route("/earnings", get(earnings))
+        .route("/earnings.csv", get(earnings_csv))
+        .route("/world", get(world))
+        .route("/world/join", post(world_join))
+        .route("/world/leave", post(world_leave))
         .route("/ha", get(ha_status))
         .route("/firmware/update", post(firmware_update))
         .route("/firmware/progress", get(firmware_progress))
@@ -670,6 +676,66 @@ struct ApplyStep {
 async fn tuner_apply(State(e): State<Shared>, Json(b): Json<ApplyStep>) -> R<Value> {
     let msg = crate::tuner::apply(&e, b.step).await.map_err(|x| bad(&x.to_string()))?;
     Ok(Json(json!({"ok": true, "message": msg})))
+}
+
+// ---------- luck and earnings
+
+#[derive(Deserialize)]
+struct DaysQ {
+    #[serde(default)]
+    days: Option<i64>,
+}
+
+async fn stats_luck(State(e): State<Shared>, Query(q): Query<DaysQ>) -> R<Value> {
+    Ok(Json(crate::stats::luck(&e, q.days.unwrap_or(30).clamp(1, 400))?))
+}
+
+async fn earnings(State(e): State<Shared>, Query(q): Query<DaysQ>) -> R<Value> {
+    Ok(Json(crate::stats::earnings(&e, q.days.unwrap_or(30).clamp(1, 400))?))
+}
+
+async fn earnings_csv(State(e): State<Shared>, Query(q): Query<DaysQ>) -> Result<Response, ApiError> {
+    let days = q.days.unwrap_or(365).clamp(1, 400);
+    Ok(csv_response(&format!("axemobile-earnings-{days}d.csv"), crate::stats::earnings_csv(&e, days)?))
+}
+
+// ---------- shared leaderboard
+
+#[derive(Deserialize)]
+struct WorldQ {
+    #[serde(default)]
+    board: String,
+}
+
+async fn world(State(e): State<Shared>, Query(q): Query<WorldQ>) -> R<Value> {
+    let board = if q.board.is_empty() { "verified" } else { q.board.as_str() };
+    let mut v = crate::leaderboard::top(&e, board).await?;
+    v["joined"] = json!(e.setting("lb_enabled") == "1");
+    v["my_id"] = json!(e.setting("lb_id"));
+    Ok(Json(v))
+}
+
+#[derive(Deserialize)]
+struct JoinBody {
+    name: String,
+    #[serde(default)]
+    country: String,
+}
+
+async fn world_join(State(e): State<Shared>, Json(b): Json<JoinBody>) -> R<Value> {
+    let name: String = b.name.trim().chars().take(24).collect();
+    if name.is_empty() {
+        return Err(bad("pick a name to show on the leaderboard"));
+    }
+    e.db.set_setting("lb_name", &name)?;
+    e.db.set_setting("lb_country", &b.country.trim().chars().take(2).collect::<String>().to_uppercase())?;
+    crate::leaderboard::join(&e).await?;
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn world_leave(State(e): State<Shared>) -> R<Value> {
+    crate::leaderboard::leave(&e).await?;
+    Ok(Json(json!({"ok": true})))
 }
 
 // ---------- Prometheus

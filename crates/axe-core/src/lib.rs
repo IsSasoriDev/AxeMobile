@@ -11,12 +11,14 @@ pub mod db;
 pub mod firmware;
 pub mod ha;
 pub mod health;
+pub mod leaderboard;
 pub mod market;
 pub mod miner;
 pub mod ota;
 pub mod pool;
 pub mod prices;
 pub mod report;
+pub mod stats;
 pub mod tuner;
 
 use std::collections::{HashMap, HashSet};
@@ -104,7 +106,7 @@ pub struct Engine {
 }
 
 /// Settings that are never sent back to the UI or put in a backup file.
-pub const SECRETS: &[&str] = &["node_pass", "alert_telegram_token", "alert_discord", "alert_ntfy", "price_token", "web_pass", "mqtt_pass"];
+pub const SECRETS: &[&str] = &["node_pass", "alert_telegram_token", "alert_discord", "alert_ntfy", "price_token", "web_pass", "mqtt_pass", "lb_token"];
 
 /// A miner's health check plus the numbers behind it.
 #[derive(Debug, Clone, Serialize)]
@@ -176,6 +178,15 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ha_prefix", "homeassistant"),
     // skip AxeForge miners that talk to Home Assistant themselves
     ("ha_skip_own", "1"),
+    // the shared leaderboard (opt-in)
+    ("lb_enabled", "0"),
+    // earnings log: "eur" or "usd"
+    ("earn_fiat", "eur"),
+    ("lb_url", ""),
+    ("lb_name", ""),
+    ("lb_country", ""),
+    ("lb_id", ""),
+    ("lb_token", ""),
     ("pool_enabled", "0"),
     ("pool_port", "3334"),
     ("pool_address", ""),
@@ -372,6 +383,15 @@ impl Engine {
                     if !snap.fault.is_empty() && prev.snap.as_ref().map(|s| s.fault.as_str()) != Some(snap.fault.as_str()) {
                         let _ = self.db.add_event(Some(m.id), "fault", &format!("{name}: {}", snap.fault));
                     }
+                    // a session best that went up since the last read is a share just found
+                    if let (Some(now), Some(before)) = (snap.session_best, prev.snap.as_ref().filter(|_| prev.online).and_then(|s| s.session_best)) {
+                        if now > before {
+                            let _ = self.db.add_share_best(m.id, ts, now);
+                        }
+                    }
+                    if let Some(d) = snap.network_diff.filter(|d| *d > 0.0) {
+                        let _ = self.db.set_market_day(ts.div_euclid(86_400), None, None, Some(d));
+                    }
                     let best = snap.best_diff.unwrap_or(0.0);
                     let blocks = snap.blocks.unwrap_or(0.0) as i64;
                     if best > m.best_diff || blocks > m.blocks {
@@ -466,7 +486,10 @@ impl Engine {
         loop {
             if self.setting("market") != "0" {
                 match market::fetch(&self.client).await {
-                    Ok(m) => *self.market.write().unwrap() = Some(m),
+                    Ok(m) => {
+                        let _ = self.db.set_market_day(db::now().div_euclid(86_400), m.usd, m.eur, None);
+                        *self.market.write().unwrap() = Some(m);
+                    }
                     Err(e) => tracing::debug!("market: {e}"),
                 }
             }

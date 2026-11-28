@@ -41,6 +41,7 @@ fn main() -> eframe::Result {
     rt.spawn(axe_core::alerts::run(engine.clone()));
     rt.spawn(axe_core::automation::run(engine.clone()));
     rt.spawn(axe_core::ha::run(engine.clone()));
+    rt.spawn(axe_core::leaderboard::run(engine.clone()));
     rt.spawn(axe_core::pool::supervise(engine.clone()));
     // read-only summary for the macOS widget (and anything else local)
     let wr = axe_core::api::widget_router(engine.clone());
