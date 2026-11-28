@@ -1,16 +1,17 @@
 import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, ExternalLink, Gauge as GaugeIcon, Pencil, RotateCcw, Waves } from "lucide-react";
-import { api, openExternal, type AppEvent, type Point } from "@/api";
+import { ArrowLeft, Copy, Download, ExternalLink, Gauge as GaugeIcon, History, Pencil, RotateCcw, Save, Waves } from "lucide-react";
+import { api, openExternal, type AppEvent, type Backup, type Point } from "@/api";
 import { useApp } from "@/App";
 import { usePoll, useLocal } from "@/hooks";
 import { Chart } from "@/components/Chart";
 import { Gauge } from "@/components/Gauge";
 import { ConfirmButton, KindTag, LoginDialog, Modal, Seg, StatusPill } from "@/components/bits";
 import { useToast } from "@/components/Toast";
-import { diff, displayName, hash, num, tempTone, uptime } from "@/format";
+import { ago, diff, displayName, hash, num, tempTone, uptime } from "@/format";
 import { Events, RANGES } from "./Dashboard";
 import { IssueList, UpdateTag, availTone, levelTone, pct } from "@/components/health";
+import { FirmwareProgress, startUpdate } from "@/components/Firmware";
 
 function pctBar(v: number | null | undefined, max: number, tone = "") {
   const p = v ? Math.min(100, (v / max) * 100) : 0;
@@ -35,6 +36,12 @@ export default function MinerPage() {
   const ev = usePoll(() => api<AppEvent[]>(`/events?miner=${mid}&limit=15`), 15000, [mid]);
   const [login, setLogin] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [grp, setGrp] = useState("");
+  const backups = usePoll(() => api<Backup[]>(`/miners/${mid}/backups`), 60000, [mid]);
+  const [copyFrom, setCopyFrom] = useState<Backup | null>(null);
+  const [targets, setTargets] = useState<number[]>([]);
+  const [what, setWhat] = useState({ pools: true, tuning: true });
+  const [busy, setBusy] = useState(false);
 
   const m = overview?.miners.find((x) => x.id === mid);
   if (!overview) return <div className="card empty">Loading…</div>;
@@ -71,7 +78,7 @@ export default function MinerPage() {
   };
   const saveName = async () => {
     if (renaming === null) return;
-    await api(`/miners/${mid}`, { method: "PATCH", body: { name: renaming } });
+    await api(`/miners/${mid}`, { method: "PATCH", body: { name: renaming, group: grp } });
     setRenaming(null);
     reload();
   };
@@ -82,7 +89,7 @@ export default function MinerPage() {
         <h1>
           <Link to="/" className="back" title="Back"><ArrowLeft size={20} /></Link>
           <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{displayName(m)}</span>
-          <button className="icon-btn" title="Rename" onClick={() => setRenaming(m.name)}><Pencil /></button>
+          <button className="icon-btn" title="Rename" onClick={() => { setRenaming(m.name); setGrp(m.grp); }}><Pencil /></button>
           <small className="hide-sm">{m.model} · {m.ip}</small>
         </h1>
         <KindTag kind={m.kind} />
@@ -173,10 +180,20 @@ export default function MinerPage() {
         </div>
       </div>
 
+      <FirmwareProgress miners={overview.miners} only={m.id} />
+
       <div className="grid g2 mb">
         <div className="card">
           <h3>Health {h && <span className={`score ${levelTone(h.level)}`}>{h.score}</span>}</h3>
           {h ? <IssueList issues={h.issues} empty="Nothing to fix. It's running well." /> : <div className="meta">Checking…</div>}
+          {h?.update && m.online && (
+            <div className="btns" style={{ marginTop: 10 }}>
+              <ConfirmButton className="btn sm" confirm={`Update to ${h.update.latest}?`} onConfirm={async () => {
+                try { await startUpdate([m.id]); toast("Updating firmware", "ok"); } catch (e: any) { toast(e.message, "err"); }
+              }}>Update firmware to {h.update.latest}</ConfirmButton>
+              <span className="meta">{m.kind === "axeforge" ? "AxeForge updates itself." : "AxeMobile sends the file from GitHub."} It restarts when done.</span>
+            </div>
+          )}
         </div>
         <div className="card">
           <h3>Uptime <Link to="/reports" className="meta" style={{ textTransform: "none", letterSpacing: 0 }}>Reports</Link></h3>
@@ -192,6 +209,50 @@ export default function MinerPage() {
           </div>
           <p className="note">Share of AxeMobile's readings it answered. Restarts sent from AxeMobile don't count as reboots.</p>
         </div>
+      </div>
+
+      <div className="card mb">
+        <h3>
+          <span><History size={13} style={{ verticalAlign: "-2px" }} /> Config backups</span>
+          <button className="btn alt sm" disabled={busy || !m.online} onClick={async () => {
+            setBusy(true);
+            try { await api(`/miners/${mid}/backups`, { body: { note: "manual" } }); toast("Backed up", "ok"); backups.reload(); } catch (e: any) { toast(e.message, "err"); } finally { setBusy(false); }
+          }}><Save size={14} /> Back up now</button>
+        </h3>
+        <p className="meta" style={{ marginTop: 0 }}>Pools and tuning, saved once a day and whenever you ask. Restore after a reflash, or copy to another miner. Pool passwords aren't readable, so they're left as they are.</p>
+        {(backups.data ?? []).length === 0 ? (
+          <div className="meta">No backups yet.</div>
+        ) : (
+          <table className="tbl">
+            <tbody>
+              {(backups.data ?? []).slice(0, 6).map((b) => (
+                <tr key={b.id}>
+                  <td>{new Date(b.ts * 1000).toLocaleString()} <span className="meta">· {ago(b.ts)}</span></td>
+                  <td className="meta hide-sm">{b.note}</td>
+                  <td className="num">
+                    <span className="btns" style={{ justifyContent: "flex-end", margin: 0 }}>
+                      <ConfirmButton className="btn alt sm" confirm="Restore it?" onConfirm={async () => {
+                        try {
+                          const r = await api<{ results: { ok: boolean; message: string }[] }>(`/backups/${b.id}/restore`, { body: {} });
+                          const x = r.results[0];
+                          toast(x?.message ?? "Done", x?.ok ? "ok" : "err");
+                        } catch (e: any) { toast(e.message, "err"); }
+                      }}>Restore</ConfirmButton>
+                      {overview.miners.length > 1 && <button className="btn alt sm" onClick={() => { setCopyFrom(b); setTargets([]); }}><Copy size={13} /> Copy to…</button>}
+                      <button className="icon-btn" title="Download" onClick={async () => {
+                        const d = await api(`/backups/${b.id}`);
+                        const a = document.createElement("a");
+                        a.href = URL.createObjectURL(new Blob([JSON.stringify(d, null, 2)], { type: "application/json" }));
+                        a.download = `${displayName(m)}-backup-${new Date(b.ts * 1000).toISOString().slice(0, 10)}.json`;
+                        a.click();
+                      }}><Download size={15} /></button>
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       <div className="grid g2">
@@ -214,12 +275,51 @@ export default function MinerPage() {
       </div>
 
       {login && <LoginDialog miner={m} onClose={() => setLogin(false)} onDone={reload} />}
+      {copyFrom && (
+        <Modal onClose={() => setCopyFrom(null)}>
+          <h2>Copy {displayName(m)}'s setup</h2>
+          <p className="meta">From the backup of {new Date(copyFrom.ts * 1000).toLocaleString()}. Tuning only goes to miners of the same model ({m.model}).</p>
+          <div className="btns">
+            <button type="button" className={`btn sm ${what.pools ? "" : "alt"}`} onClick={() => setWhat({ ...what, pools: !what.pools })}>Pools</button>
+            <button type="button" className={`btn sm ${what.tuning ? "" : "alt"}`} onClick={() => setWhat({ ...what, tuning: !what.tuning })}>Tuning</button>
+          </div>
+          {overview.miners.filter((x) => x.id !== m.id).map((x) => (
+            <label key={x.id} className="switch" style={{ cursor: "pointer" }}>
+              <div><b>{displayName(x)}</b><span>{x.model} · {x.ip}{x.model !== m.model && what.tuning ? " · different model, pools only" : ""}</span></div>
+              <input type="checkbox" className="tg" checked={targets.includes(x.id)} onChange={(e) => setTargets(e.target.checked ? [...targets, x.id] : targets.filter((t) => t !== x.id))} />
+            </label>
+          ))}
+          <div className="btns" style={{ marginTop: 14 }}>
+            <button className="btn" disabled={!targets.length || busy || (!what.pools && !what.tuning)} onClick={async () => {
+              setBusy(true);
+              try {
+                let ok = 0;
+                const errs: string[] = [];
+                for (const t of targets) {
+                  const tm = overview.miners.find((x) => x.id === t);
+                  const tuning = what.tuning && tm?.model === m.model;
+                  if (!what.pools && !tuning) continue;
+                  const r = await api<{ results: { ok: boolean; message: string }[] }>(`/backups/${copyFrom.id}/restore`, { body: { miners: [t], pools: what.pools, tuning } });
+                  if (r.results[0]?.ok) ok++;
+                  else errs.push(`${tm ? displayName(tm) : t}: ${r.results[0]?.message}`);
+                }
+                toast(errs.length ? `${ok} done, ${errs.length} failed. ${errs[0]}` : `Copied to ${ok} miner${ok === 1 ? "" : "s"}`, errs.length ? "err" : "ok");
+                if (!errs.length) setCopyFrom(null);
+              } finally { setBusy(false); }
+            }}>Copy to {targets.length || ""}</button>
+            <button className="btn alt" onClick={() => setCopyFrom(null)}>Cancel</button>
+          </div>
+        </Modal>
+      )}
       {renaming !== null && (
         <Modal onClose={() => setRenaming(null)}>
           <h2>Rename</h2>
           <p className="meta">Only changes the name in AxeMobile, not the miner's hostname.</p>
           <label className="f">Name</label>
           <input autoFocus value={renaming} onChange={(e) => setRenaming(e.target.value)} onKeyDown={(e) => e.key === "Enter" && saveName()} placeholder={m.ip} />
+          <label className="f">Group</label>
+          <input list="axe-groups-m" value={grp} onChange={(e) => setGrp(e.target.value)} onKeyDown={(e) => e.key === "Enter" && saveName()} placeholder="none" />
+          <datalist id="axe-groups-m">{[...new Set(overview.miners.map((x) => x.grp).filter(Boolean))].map((g) => <option key={g} value={g} />)}</datalist>
           <div className="btns" style={{ marginTop: 14 }}>
             <button className="btn" onClick={saveName}>Save</button>
             <button className="btn alt" onClick={() => setRenaming(null)}>Cancel</button>

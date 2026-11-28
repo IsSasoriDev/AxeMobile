@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Plus, Radar, RotateCcw, Users, Waves } from "lucide-react";
+import { FolderInput, Plus, Radar, RotateCcw, Users, Waves } from "lucide-react";
 import { api, type Miner } from "@/api";
 import { useApp } from "@/App";
 import { ConfirmButton, Dot, KindTag, LoginDialog, Modal, StatusPill } from "@/components/bits";
 import { ScoreBadge, UpdateTag } from "@/components/health";
+import { FirmwareProgress, startUpdate } from "@/components/Firmware";
 import { useToast } from "@/components/Toast";
 import { ago, diff, displayName, hashStr, num, tempTone, uptime } from "@/format";
 
@@ -89,6 +90,38 @@ function BulkPool({ miners, onClose, onDone }: { miners: Miner[]; onClose: () =>
   );
 }
 
+/** Puts the ticked miners into a group (or none). */
+function SetGroup({ miners, groups, onClose, onDone }: { miners: Miner[]; groups: string[]; onClose: () => void; onDone: () => void }) {
+  const [g, setG] = useState(miners.length === 1 ? miners[0].grp : "");
+  const [busy, setBusy] = useState(false);
+  const toast = useToast();
+  const go = async () => {
+    setBusy(true);
+    try {
+      for (const m of miners) await api(`/miners/${m.id}`, { method: "PATCH", body: { group: g.trim() } });
+      toast(g.trim() ? `Moved ${miners.length} to ${g.trim()}` : `Took ${miners.length} out of their group`, "ok");
+      onDone();
+    } catch (e: any) {
+      toast(e.message, "err");
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal onClose={onClose}>
+      <h2>Group for {miners.length} miner{miners.length === 1 ? "" : "s"}</h2>
+      <p className="meta">A room, a shelf, an owner: anything. Groups get their own totals, and schedules can target one.</p>
+      <label className="f">Group</label>
+      <input autoFocus list="axe-groups" value={g} onChange={(e) => setG(e.target.value)} onKeyDown={(e) => e.key === "Enter" && go()} placeholder="Garage" />
+      <datalist id="axe-groups">{groups.map((x) => <option key={x} value={x} />)}</datalist>
+      <div className="btns" style={{ marginTop: 14 }}>
+        <button className="btn" disabled={busy} onClick={go}>{g.trim() ? "Save" : "Remove from group"}</button>
+        <button className="btn alt" onClick={onClose}>Cancel</button>
+      </div>
+    </Modal>
+  );
+}
+
 export default function Swarm() {
   const { overview, reload, health, reloadHealth } = useApp();
   const toast = useToast();
@@ -103,12 +136,16 @@ export default function Swarm() {
   const [login, setLogin] = useState<Miner | null>(null);
   const [sel, setSel] = useState<number[]>([]);
   const [poolFor, setPoolFor] = useState<Miner[] | null>(null);
+  const [groupFor, setGroupFor] = useState<Miner[] | null>(null);
+  const [group, setGroup] = useState<string>("");
 
   useEffect(() => {
     api<{ subnet: string }>("/scan").then((r) => setSubnet(r.subnet)).catch(() => {});
   }, []);
 
-  const miners = overview?.miners ?? [];
+  const all = overview?.miners ?? [];
+  const groups = [...new Set(all.map((m) => m.grp).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const miners = group ? all.filter((m) => (group === "-" ? !m.grp : m.grp === group)) : all;
   const f = overview?.fleet;
 
   const add = async (addr: string, nm = "") => {
@@ -257,8 +294,19 @@ export default function Swarm() {
         </div>
       )}
 
+      <FirmwareProgress miners={all} />
+
       <div className="card">
-        <h3>Miners</h3>
+        <h3>
+          Miners
+          {groups.length > 0 && (
+            <span className="btns" style={{ margin: 0 }}>
+              {[["", "All"], ...groups.map((g) => [g, g]), ["-", "No group"]].map(([v, l]) => (
+                <button key={v} type="button" className={`btn sm ${group === v ? "" : "alt"}`} onClick={() => { setGroup(v); setSel([]); }}>{l}</button>
+              ))}
+            </span>
+          )}
+        </h3>
         {miners.length === 0 ? (
           <div className="meta">No miners yet. Add one above.</div>
         ) : (
@@ -271,6 +319,7 @@ export default function Swarm() {
                   </th>
                   <th>Miner</th>
                   <th className="num">Health</th>
+                  <th className="hide-sm">Group</th>
                   <th className="hide-sm">Model</th>
                   <th className="hide-sm">Firmware</th>
                   <th className="num">Hashrate</th>
@@ -294,6 +343,7 @@ export default function Swarm() {
                         <div className="meta mono">{m.ip}</div>
                       </td>
                       <td className="num"><ScoreBadge h={health[m.id]} /></td>
+                      <td className="hide-sm">{m.grp ? <span className="tag">{m.grp}</span> : <span className="meta">–</span>}</td>
                       <td className="hide-sm">{m.model} <KindTag kind={m.kind} /></td>
                       <td className="hide-sm mono" style={{ fontSize: 12 }}>{s?.version || "–"}<UpdateTag u={health[m.id]?.update} /></td>
                       <td className="num">{m.online ? hashStr(s?.hashrate) : "–"}</td>
@@ -314,11 +364,22 @@ export default function Swarm() {
         <div className="bulkbar">
           <b>{sel.length} selected</b>
           <button className="btn alt sm" onClick={() => setPoolFor(picked)}><Waves size={14} /> Set pool</button>
+          <button className="btn alt sm" onClick={() => setGroupFor(picked)}><FolderInput size={14} /> Group</button>
           <ConfirmButton className="btn alt sm" confirm={`Restart ${sel.length}?`} onConfirm={restartPicked}><RotateCcw size={14} /> Restart</ConfirmButton>
+          {picked.some((m) => health[m.id]?.update) && (
+            <ConfirmButton className="btn alt sm" confirm={`Update ${picked.filter((m) => health[m.id]?.update).length}?`} onConfirm={async () => {
+              try {
+                await startUpdate(picked.filter((m) => health[m.id]?.update).map((m) => m.id));
+                toast("Updating, one miner at a time", "ok");
+                setSel([]);
+              } catch (e: any) { toast(e.message, "err"); }
+            }}>Update firmware</ConfirmButton>
+          )}
           <button className="btn alt sm" onClick={() => setSel([])}>Clear</button>
         </div>
       )}
       {poolFor && <BulkPool miners={poolFor} onClose={() => setPoolFor(null)} onDone={() => { setPoolFor(null); setSel([]); }} />}
+      {groupFor && <SetGroup miners={groupFor} groups={groups} onClose={() => setGroupFor(null)} onDone={() => { setGroupFor(null); setSel([]); reload(); }} />}
       {login && <LoginDialog miner={login} onClose={() => setLogin(null)} onDone={reload} />}
     </>
   );

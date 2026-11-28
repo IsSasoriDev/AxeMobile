@@ -64,16 +64,64 @@ up. On a PC or Mac you give it the RPC address and login of a Bitcoin Core node:
 on your Umbrel.
 
 **Alerts.** A notification when a miner drops off, runs hot, loses hashrate, beats its best share or
-(fingers crossed) finds a block.
+(fingers crossed) finds a block. Send them to your phone too, through Telegram, Discord or ntfy, with an
+optional daily summary of the fleet.
+
+**Automation.** AxeMobile can look after the fleet by itself:
+
+- *Auto-recovery* restarts a miner that's been hashing far below what it should, or sitting without a
+  pool, and moves it to a backup pool if a restart doesn't help. It's capped per miner per day, and every
+  action shows up in the activity feed.
+- *Power schedules* run miners in eco or low power at set hours (quieter at night, say), for the whole
+  fleet or one group, and give each miner its own settings back afterwards.
+- *Electricity prices* from Nord Pool, aWATTar or Tibber can slow the fleet down while power is expensive.
+
+**Home Assistant.** Every miner (Bitaxe, NerdAxe, NerdQaxe, on AxeForge or stock firmware) shows up in
+Home Assistant through MQTT discovery. You get its numbers, health and firmware, and buttons to restart,
+back up, pick a power mode (Auto, Full, Eco, Low) and update the firmware. AxeForge miners also get
+quiet hours and heater mode. AxeForge 1.5.1 miners that already talk to Home Assistant themselves are
+skipped, so nothing shows up twice.
+
+**Firmware updates.** Update one miner or the whole fleet from AxeMobile. AxeForge miners (any board)
+update themselves from GitHub. Stock Bitaxe firmware gets `esp-miner.bin` from bitaxeorg, and stock
+NerdAxe / NerdQAxe firmware gets the file for its exact board from shufps. Miners go one at a time:
+each has to come back mining on the new version before the next starts.
+
+**Efficiency tuner.** Tries a few clock and core voltage pairs at and below a miner's current setting,
+measures each, and shows which gives the best J/TH while still hashing at full speed. Works on stock
+firmware too. Nothing changes for good until you pick a result.
+
+**Updates for AxeMobile itself.** The desktop app checks GitHub for new releases. On Windows it can
+install them by itself; on macOS and Linux it downloads them for you.
+
+**Groups.** Put miners in groups (rooms, shelves, owners). Each group gets its own totals, and schedules
+can target one.
+
+**Config backups.** Every miner's pools and tuning are saved once a day. Restore them after a reflash, or
+copy one miner's setup to others.
 
 **The tray.** Close the window and it keeps running next to the clock, or in the menu bar on a Mac.
 Hover the icon for a quick look at the fleet, or click a miner in the menu to jump to it.
 
-**The Cave.** The little mining game is back, and now it's driven by your real hashrate. Dig ores,
-sell them for Cave BTC, buy boosts.
+**Leaderboard.** Join the shared AxeMobile leaderboard (opt-in) and see how your fleet compares, by
+verified best share, best share this week, or hashrate. Shares found on AxePool are *verified*: the
+server hashes the share's block header itself, so nobody can just type in a big number. The local boards
+(your fleet's biggest shares, miners by best difficulty) and 19 achievements are still there. The
+leaderboard server lives in [`leaderboard/`](leaderboard/) (Vercel + MongoDB Atlas).
 
-**Leaderboard and achievements.** Your fleet's biggest shares, miners ranked by best difficulty,
-Cave records and 23 achievements to unlock.
+**Luck.** How long until a 1G, 10G or 1T share at your hashrate, each miner's best share today and this
+week, luck by day (your best share against the typical best for your hashrate), and a histogram of every
+AxePool share by size.
+
+**Earnings and taxes.** What your hashrate would have earned each day on a pay-per-share pool, at that
+day's difficulty and Bitcoin price (EUR or USD), next to the power it used. Solo blocks are listed with
+their value on the day. Exports as CSV.
+
+**On your phone.** The web UI installs to your home screen as an app (Add to Home Screen; over HTTPS
+it also works offline).
+
+**Prometheus.** `/metrics` has every miner's numbers for Grafana. The Umbrel web UI can have its own
+password, for when you reach it some other way than through Umbrel.
 
 **The DTV Electronics theme.** The orange-on-black look with the nebula, comets and pulsing cards, a
 new black hole intro and a shortcut to the [DTV shop](https://dtvelectronics.com/).
@@ -86,9 +134,9 @@ work too: log in once and AxeMobile remembers the session.
 | | |
 |---|---|
 | ![Black hole intro](docs/screenshots/intro-1.jpg) | ![Intro title](docs/screenshots/intro.jpg) |
-| ![Miner page](docs/screenshots/miner.jpg) | ![The Cave](docs/screenshots/cave.jpg) |
+| ![Miner page](docs/screenshots/miner.jpg) | ![Leaderboard](docs/screenshots/leaderboard.jpg) |
 | ![AxeForge theme](docs/screenshots/dashboard-forge.jpg) | ![Pools](docs/screenshots/pools.jpg) |
-| ![Leaderboard](docs/screenshots/leaderboard.jpg) | ![Ctrl+K search](docs/screenshots/palette.jpg) |
+| ![Ctrl+K search](docs/screenshots/palette.jpg) | ![Umbrel](docs/screenshots/umbrel.jpg) |
 | ![Installer](docs/screenshots/installer.jpg) | ![Swarm](docs/screenshots/swarm.jpg) |
 
 ## Download
@@ -126,7 +174,7 @@ folder on your Umbrel. The package itself is in [`axemobile-main/`](axemobile-ma
 Not on Umbrel? It runs anywhere Docker does:
 
 ```
-docker run -d -p 3847:3847 -p 3334:3334 -v axemobile:/data ghcr.io/issasoridev/axemobile:2.3.0
+docker run -d -p 3847:3847 -p 3334:3334 -v axemobile:/data ghcr.io/issasoridev/axemobile:2.4.0
 ```
 
 For AxePool outside Umbrel, either fill in the node on the AxePool page or pass

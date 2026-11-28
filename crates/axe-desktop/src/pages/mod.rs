@@ -10,15 +10,17 @@ use crate::app::{App, Page, Tone};
 use crate::jobs::{self, Job};
 use crate::widgets::{self as w, bold, Series};
 
-mod cave;
 mod dashboard;
 mod leaderboard;
 mod miner;
+mod automation;
 mod axepool;
 mod pools;
-mod reports;
+pub mod reports;
 mod swarm;
 mod system;
+mod tuner_ui;
+mod world;
 mod tuning;
 
 pub const RANGES: [(&str, &str); 5] = [("1h", "1H"), ("6h", "6H"), ("24h", "24H"), ("7d", "7D"), ("30d", "30D")];
@@ -82,9 +84,10 @@ pub struct SystemState {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum LbTab {
+    World,
+    Luck,
     Shares,
     Miners,
-    Cave,
     Achievements,
 }
 
@@ -103,6 +106,18 @@ pub struct State {
     pub lb: LbTab,
     pub restart: Option<Job<Result<String, String>>>,
     pub reports: reports::ReportsState,
+    pub automation: automation::AutoPage,
+    /// miner page: backup being copied, and where to
+    pub copy_backup: Option<(i64, Vec<i64>, bool, bool)>,
+    pub backup_job: Option<Job<Result<String, String>>>,
+    /// Swarm: group filter ("" all, "-" none) and the "set group" dialog
+    pub group_filter: String,
+    pub set_group: Option<(Vec<i64>, String)>,
+    /// tuner start/apply and firmware update starts
+    pub tuner_job: Option<Job<Result<String, String>>>,
+    /// Home Assistant settings being edited
+    pub ha: Option<HashMap<String, String>>,
+    pub world: world::WorldState,
 }
 
 impl State {
@@ -126,9 +141,17 @@ impl State {
                 alert_temp: g("alert_temp", "70"),
                 alert_drop: g("alert_drop", "25"),
             },
-            lb: LbTab::Shares,
+            lb: LbTab::World,
             restart: None,
             reports: reports::ReportsState::default(),
+            automation: automation::AutoPage::default(),
+            copy_backup: None,
+            backup_job: None,
+            group_filter: String::new(),
+            set_group: None,
+            tuner_job: None,
+            ha: None,
+            world: world::WorldState::default(),
         }
     }
 }
@@ -143,6 +166,12 @@ pub fn header(ui: &mut egui::Ui, app: &App, title: &str, right: impl FnOnce(&mut
 }
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
+    if let Some(r) = jobs::poll(&mut app.st.backup_job) {
+        match r {
+            Ok(m) => app.toast(m, Tone::Ok),
+            Err(e) => app.toast(e, Tone::Err),
+        }
+    }
     // finished restarts report back wherever you are
     if let Some(r) = jobs::poll(&mut app.st.restart) {
         match r {
@@ -158,8 +187,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64) {
         Page::AxePool => axepool::show(app, ui, ctx),
         Page::Tuning => tuning::show(app, ui, ctx),
         Page::Reports => reports::show(app, ui, now),
-        Page::Cave => cave::show(app, ui, now),
-        Page::Leaderboard => leaderboard::show(app, ui),
+        Page::Automation => automation::show(app, ui, ctx),
+        Page::Leaderboard => leaderboard::show(app, ui, ctx, now),
         Page::System => system::show(app, ui, ctx),
     }
 }
@@ -271,6 +300,114 @@ pub fn modals(app: &mut App, ctx: &egui::Context, _now: f64) {
         app.st.rename = None;
     }
 
+    // put miners into a group
+    let mut done: Option<(Vec<i64>, String)> = None;
+    let mut close = false;
+    if let Some((ids, g)) = app.st.set_group.as_mut() {
+        let existing = app.engine.db.groups().unwrap_or_default();
+        modal(ctx, &p, "set-group", &format!("Group for {} miner{}", ids.len(), if ids.len() == 1 { "" } else { "s" }), |ui| {
+            ui.label(RichText::new("A room, a shelf, an owner: anything. Groups get their own totals, and schedules can target one.").color(p.dim));
+            ui.add_space(8.0);
+            let r = ui.add(egui::TextEdit::singleline(g).hint_text("Garage").desired_width(f32::INFINITY));
+            r.request_focus();
+            let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if !existing.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    for x in &existing {
+                        if w::small(ui, &p, x).clicked() {
+                            *g = x.clone();
+                        }
+                    }
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if w::primary(ui, &p, if g.trim().is_empty() { "Remove from group" } else { "Save" }).clicked() || enter {
+                    done = Some((ids.clone(), g.trim().to_string()));
+                }
+                if w::alt(ui, &p, "Cancel").clicked() {
+                    close = true;
+                }
+            });
+        });
+    }
+    if let Some((ids, g)) = done {
+        for id in &ids {
+            let _ = app.engine.db.set_group(*id, &g);
+        }
+        app.st.set_group = None;
+        app.st.swarm.sel.clear();
+        app.refresh_now();
+        app.toast(if g.is_empty() { format!("Took {} out of their group", ids.len()) } else { format!("Moved {} to {g}", ids.len()) }, Tone::Ok);
+    } else if close {
+        app.st.set_group = None;
+    }
+
+    // copy a backup onto other miners
+    let mut copy_go = false;
+    let mut copy_close = false;
+    let src = app.st.copy_backup.as_ref().and_then(|c| app.engine.db.backup(c.0).ok().flatten());
+    let list: Vec<(i64, String, String)> = app.miners.iter().map(|m| (m.row.id, m.name(), m.row.model.clone())).collect();
+    if let (Some(c), Some(b)) = (app.st.copy_backup.as_mut(), src.as_ref()) {
+        let from_model = list.iter().find(|x| x.0 == b.miner_id).map(|x| x.2.clone()).unwrap_or_default();
+        modal(ctx, &p, "copy-backup", "Copy this setup", |ui| {
+            ui.label(RichText::new(format!("From the backup of {}. Tuning only goes to miners of the same model ({from_model}).", crate::fmt::date(b.ts))).color(p.dim));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                if w::button(ui, &p, if c.2 { w::Kind::Primary } else { w::Kind::Alt }, true, "Pools").clicked() {
+                    c.2 = !c.2;
+                }
+                if w::button(ui, &p, if c.3 { w::Kind::Primary } else { w::Kind::Alt }, true, "Tuning").clicked() {
+                    c.3 = !c.3;
+                }
+            });
+            ui.add_space(6.0);
+            for (id, name, model) in list.iter().filter(|x| x.0 != b.miner_id) {
+                let mut on = c.1.contains(id);
+                ui.horizontal(|ui| {
+                    if w::check(ui, &p, &mut on).changed() {
+                        if on { c.1.push(*id) } else { c.1.retain(|x| x != id) }
+                    }
+                    ui.label(RichText::new(name).font(bold(13.5)));
+                    let note = if *model != from_model && c.3 { " · different model, pools only" } else { "" };
+                    ui.label(RichText::new(format!("{model}{note}")).size(12.0).color(p.dim));
+                });
+            }
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if w::primary(ui, &p, &format!("Copy to {}", c.1.len())).clicked() && !c.1.is_empty() && (c.2 || c.3) {
+                    copy_go = true;
+                }
+                if w::alt(ui, &p, "Cancel").clicked() {
+                    copy_close = true;
+                }
+            });
+        });
+    }
+    if copy_go {
+        if let (Some((bid, targets, pools, tuning)), Some(b)) = (app.st.copy_backup.take(), src) {
+            let from_model = list.iter().find(|x| x.0 == b.miner_id).map(|x| x.2.clone()).unwrap_or_default();
+            let e = app.engine.clone();
+            app.st.backup_job = Some(app.spawn(ctx, async move {
+                let (mut ok, mut errs) = (0, vec![]);
+                for t in targets {
+                    let Ok(Some(m)) = e.db.miner(t) else { continue };
+                    let what = axe_core::backup::What { pools, tuning: tuning && m.model == from_model };
+                    if !what.pools && !what.tuning {
+                        continue;
+                    }
+                    match axe_core::backup::restore(&e, bid, &m, what).await {
+                        Ok(_) => ok += 1,
+                        Err(x) => errs.push(format!("{}: {x}", if m.name.is_empty() { m.ip.clone() } else { m.name.clone() })),
+                    }
+                }
+                if errs.is_empty() { Ok(format!("Copied to {ok} miner(s)")) } else { Err(format!("{ok} done, {} failed. {}", errs.len(), errs[0])) }
+            }));
+        }
+    } else if copy_close {
+        app.st.copy_backup = None;
+    }
+
     pools::copy_modal(app, ctx);
     swarm::bulk_pool_modal(app, ctx);
 }
@@ -370,7 +507,8 @@ pub fn events_list(ui: &mut egui::Ui, app: &App, events: &[axe_core::db::Event],
         ui.horizontal(|ui| {
             let c = match e.kind.as_str() {
                 "online" | "added" => p.good,
-                "offline" | "fault" | "hot" | "drop" => p.bad,
+                "offline" | "fault" | "hot" | "drop" | "reboot" | "health" => p.bad,
+                "recovery" | "schedule" => p.warn,
                 "best" | "block" => p.warn,
                 _ => p.pri,
             };

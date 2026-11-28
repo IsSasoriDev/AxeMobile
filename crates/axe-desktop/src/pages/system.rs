@@ -126,6 +126,127 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
     ui.add_space(14.0);
 
+    // ---- Home Assistant
+    const HA_KEYS: [&str; 6] = ["mqtt_host", "mqtt_port", "mqtt_user", "mqtt_pass", "ha_prefix", "ha_skip_own"];
+    if app.st.ha.is_none() {
+        app.st.ha = Some(HA_KEYS.iter().map(|k| (k.to_string(), app.setting(k))).collect());
+    }
+    let status = app.engine.ha.read().unwrap().clone();
+    let mut ha_on = app.setting("ha_enabled") == "1";
+    let mut ha_toggle = false;
+    let mut ha_save = false;
+    w::card(ui, &p, |ui| {
+        w::h3_row(ui, &p, "Home Assistant", |ui| {
+            if status.connected {
+                w::pill(ui, "connected", p.good, false);
+            } else if ha_on {
+                w::pill(ui, "not connected", p.bad, false);
+            }
+        });
+        ui.label(RichText::new("Every miner shows up in Home Assistant through MQTT discovery, with its numbers, health and firmware, and buttons to restart, back up, pick a power mode and update. AxeForge miners also get quiet hours and heater mode. Needs an MQTT broker, like the Mosquitto add-on.").size(12.0).color(p.dim));
+        let desc = if status.connected {
+            format!("{} miner(s){}", status.miners, if status.skipped > 0 { format!(", {} skipped (they talk to Home Assistant themselves)", status.skipped) } else { String::new() })
+        } else if !status.error.is_empty() {
+            status.error.clone()
+        } else {
+            "off".into()
+        };
+        if w::switch_row(ui, &p, "Send to Home Assistant", &desc, &mut ha_on) {
+            ha_toggle = true;
+        }
+        let f = app.st.ha.as_mut().unwrap();
+        w::cols(ui, 3, 12.0, |i, ui| {
+            let (label, key, secret) = match i {
+                0 => ("MQTT broker", "mqtt_host", false),
+                1 => ("Port", "mqtt_port", false),
+                _ => ("Discovery prefix", "ha_prefix", false),
+            };
+            ui.label(RichText::new(label).size(12.0).color(p.dim));
+            ui.add(egui::TextEdit::singleline(f.entry(key.into()).or_default()).password(secret).desired_width(f32::INFINITY));
+        });
+        w::cols(ui, 2, 12.0, |i, ui| {
+            let (label, key, secret) = if i == 0 { ("User", "mqtt_user", false) } else { ("Password", "mqtt_pass", true) };
+            ui.label(RichText::new(label).size(12.0).color(p.dim));
+            ui.add(egui::TextEdit::singleline(f.entry(key.into()).or_default()).password(secret).desired_width(f32::INFINITY));
+        });
+        let mut skip = f.get("ha_skip_own").map(String::as_str) != Some("0");
+        if w::switch_row(ui, &p, "Skip AxeForge miners with their own MQTT", "AxeForge 1.5.1 and later can talk to Home Assistant by itself. This avoids having them twice.", &mut skip) {
+            f.insert("ha_skip_own".into(), if skip { "1" } else { "0" }.into());
+            ha_save = true;
+        }
+        if w::primary(ui, &p, &format!("{}  Save", crate::widgets::ic::SAVE)).clicked() {
+            ha_save = true;
+        }
+    });
+    if ha_toggle {
+        app.set_setting("ha_enabled", if ha_on { "1" } else { "0" });
+    }
+    if ha_save {
+        let vals: Vec<(String, String)> = app.st.ha.clone().unwrap_or_default().into_iter().collect();
+        for (k, v) in vals {
+            app.set_setting(&k, v.trim());
+        }
+        app.toast("Saved", Tone::Ok);
+    }
+    ui.add_space(14.0);
+
+    // ---- AxeMobile updates
+    let mut check = false;
+    let mut install = false;
+    w::card(ui, &p, |ui| {
+        w::h3(ui, &p, "AxeMobile updates");
+        let latest = match &app.app_update {
+            Some(a) => format!("AxeMobile {} is out.", a.version),
+            None => format!("You're on AxeMobile {}, the newest AxeMobile knows of.", crate::app::VERSION),
+        };
+        ui.label(RichText::new(latest).color(if app.app_update.is_some() { p.warn } else { p.dim }));
+        ui.add_space(6.0);
+        let mut mode: &'static str = match app.update_mode().as_str() {
+            "off" => "off",
+            "auto" => "auto",
+            _ => "notify",
+        };
+        let opts: &[(&'static str, &str)] = if cfg!(windows) {
+            &[("off", "Don't check"), ("notify", "Tell me"), ("auto", "Install by itself")]
+        } else {
+            &[("off", "Don't check"), ("notify", "Tell me")]
+        };
+        if w::seg(ui, &p, &mut mode, opts, false) {
+            app.set_setting("app_update", mode);
+        }
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if w::alt(ui, &p, "Check now").clicked() {
+                check = true;
+            }
+            if app.app_update.is_some() && w::primary(ui, &p, if app.update_install.is_some() { "Downloading…" } else { "Install update" }).clicked() {
+                install = true;
+            }
+            if let Some(a) = &app.app_update {
+                if w::small(ui, &p, "What's new").clicked() {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(&a.page));
+                }
+            }
+        });
+        ui.label(
+            RichText::new(if cfg!(windows) {
+                "Checks GitHub every 6 hours. Installing closes AxeMobile, updates it and opens it again; your miners and history stay."
+            } else {
+                "Checks GitHub every 6 hours. Installing downloads the new version for you to open."
+            })
+            .size(12.0)
+            .color(p.dim),
+        );
+    });
+    if check {
+        app.check_for_update(ctx);
+        app.toast("Checking GitHub…", Tone::Info);
+    }
+    if install {
+        app.install_update(ctx);
+    }
+    ui.add_space(14.0);
+
     // ---- windows integration
     w::card(ui, &p, |ui| {
         w::h3(ui, &p, "Desktop");
@@ -247,7 +368,7 @@ fn export_backup(app: &mut App) {
         .collect();
     let mut settings = app.engine.settings();
     settings.remove("game");
-    let data = serde_json::json!({"app": "axemobile", "version": 2, "miners": miners, "settings": settings, "game": app.game.save()});
+    let data = serde_json::json!({"app": "axemobile", "version": 2, "miners": miners, "settings": settings});
     let _ = std::fs::create_dir_all(sys::exports_dir());
     let file = rfd::FileDialog::new()
         .set_directory(sys::exports_dir())

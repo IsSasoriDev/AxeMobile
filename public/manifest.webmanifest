@@ -1,0 +1,14 @@
+{
+  "name": "AxeMobile",
+  "short_name": "AxeMobile",
+  "description": "Your Bitaxe, NerdAxe and NerdQaxe fleet: health, reports, automation and AxePool.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#070a10",
+  "theme_color": "#070a10",
+  "icons": [
+    { "src": "favicon.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icon-maskable.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

@@ -33,7 +33,12 @@ export async function api<T = any>(path: string, opts: { method?: string; body?:
   } catch {
     data = text;
   }
-  if (!r.ok) throw new ApiError(r.status, (data && data.error) || `HTTP ${r.status}`);
+  if (!r.ok) {
+    const msg = (data && data.error) || `HTTP ${r.status}`;
+    // the web UI password is on and this browser isn't logged in
+    if (r.status === 401 && msg === "login required") window.dispatchEvent(new Event("axe-login"));
+    throw new ApiError(r.status, msg);
+  }
   return data as T;
 }
 
@@ -79,6 +84,7 @@ export interface Snapshot {
 
 export interface Miner {
   id: number;
+  grp: string;
   ip: string;
   name: string;
   kind: "axeforge" | "axeos";
@@ -254,4 +260,29 @@ export async function download(path: string, filename: string) {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+export interface Backup {
+  id: number;
+  miner_id: number;
+  ts: number;
+  note: string;
+}
+
+export type Mode = "full" | "eco" | "low";
+
+export interface ScheduleWindow {
+  enabled: boolean;
+  name: string;
+  days: number[];
+  from: string;
+  to: string;
+  mode: Mode;
+  group: string;
+}
+
+export interface AutomationStatus {
+  price: { value: number; currency: string; source: string; until: number; fetched: number } | null;
+  miners: { id: number; name: string; group: string; mode: Mode; wanted: Mode; why: string; recovery_restarts_24h: number }[];
+  local: [number, number];
 }

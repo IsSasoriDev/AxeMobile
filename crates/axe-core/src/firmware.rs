@@ -27,6 +27,16 @@ pub struct Update {
 
 pub const REPOS: [&str; 3] = ["IsSasoriDev/AxeForge", "bitaxeorg/ESP-Miner", "shufps/ESP-Miner-NerdQAxePlus"];
 
+/// AxeMobile's own releases.
+pub const APP_REPO: &str = "IsSasoriDev/AxeMobile";
+
+/// Some(release) when GitHub has a newer AxeMobile than this one.
+pub fn app_update(latest: Option<&Release>) -> Option<Release> {
+    let l = latest?;
+    let (cur, new) = (parse_version(env!("CARGO_PKG_VERSION"))?, parse_version(&l.tag)?);
+    (cmp(&new, &cur) == Ordering::Greater).then(|| l.clone())
+}
+
 /// Which GitHub repo a miner's firmware comes from.
 pub fn repo_for(kind: &str, model: &str) -> &'static str {
     if kind == AXEFORGE {

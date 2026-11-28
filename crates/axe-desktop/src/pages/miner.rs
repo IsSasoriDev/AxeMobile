@@ -31,6 +31,9 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
             app.st.rename = Some((id, m.row.name.clone()));
         }
         ui.label(RichText::new(format!("{} · {}", m.row.model, m.row.ip)).size(13.0).color(p.dim));
+        if ui.add(egui::Label::new(RichText::new(if m.row.grp.is_empty() { "＋ group".to_string() } else { m.row.grp.clone() }).size(12.0).color(p.pri)).sense(Sense::click())).on_hover_text("Set the group").clicked() {
+            app.st.set_group = Some((vec![id], m.row.grp.clone()));
+        }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             status_pill(ui, app, &m);
             kind_tag(ui, app, &m.row.kind);
@@ -157,6 +160,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
     ui.add_space(14.0);
 
     // health check and longer uptime
+    super::tuner_ui::firmware_progress(app, ui, Some(id));
+    let mut fw_update = false;
     w::cols(ui, 2, 14.0, |i, ui| {
         w::card(ui, &p, |ui| {
             ui.set_min_height(150.0);
@@ -169,6 +174,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
                     Some(h) => w::issue_list(ui, &p, &h.report.issues, "Nothing to fix. It's running well."),
                     None => {
                         ui.label(RichText::new("Checking…").color(p.dim));
+                    }
+                }
+                if let Some(u) = health.as_ref().and_then(|h| h.update.clone()).filter(|_| online) {
+                    ui.add_space(6.0);
+                    if w::confirm_button(ui, &p, true, &format!("Update firmware to {}", u.latest), "Start the update?") {
+                        fw_update = true;
                     }
                 }
             } else {
@@ -248,6 +259,56 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
         });
     });
     ui.add_space(14.0);
+
+    if fw_update {
+        super::tuner_ui::start_update(app, ctx, vec![id]);
+    }
+
+    // config backups
+    let backups = app.engine.db.backups(id).unwrap_or_default();
+    let mut take = false;
+    let mut restore: Option<i64> = None;
+    let mut copy: Option<i64> = None;
+    let busy = app.st.backup_job.is_some();
+    let many = app.miners.len() > 1;
+    w::card(ui, &p, |ui| {
+        w::h3_row(ui, &p, "Config backups", |ui| {
+            if w::small(ui, &p, if busy { "Working…" } else { "Back up now" }).clicked() && !busy && online {
+                take = true;
+            }
+        });
+        ui.label(RichText::new("Pools and tuning, saved once a day and whenever you ask. Restore after a reflash, or copy to another miner. Pool passwords aren't readable, so they're left as they are.").size(12.0).color(p.dim));
+        ui.add_space(6.0);
+        if backups.is_empty() {
+            ui.label(RichText::new("No backups yet.").color(p.dim));
+        }
+        for b in backups.iter().take(6) {
+            ui.horizontal(|ui| {
+                ui.label(format!("{} · {}", crate::fmt::date(b.ts), crate::fmt::ago(b.ts)));
+                ui.label(RichText::new(&b.note).size(12.0).color(p.dim));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if many && w::small(ui, &p, "Copy to…").clicked() {
+                        copy = Some(b.id);
+                    }
+                    if w::confirm_button(ui, &p, true, "Restore", "Restore it?") && !busy {
+                        restore = Some(b.id);
+                    }
+                });
+            });
+        }
+    });
+    ui.add_space(14.0);
+    if take {
+        let (e, row) = (app.engine.clone(), m.row.clone());
+        app.st.backup_job = Some(app.spawn(ctx, async move { axe_core::backup::take(&e, &row, "manual").await.map(|_| "Backed up".to_string()).map_err(|x| x.to_string()) }));
+    }
+    if let Some(bid) = restore {
+        let (e, row) = (app.engine.clone(), m.row.clone());
+        app.st.backup_job = Some(app.spawn(ctx, async move { axe_core::backup::restore(&e, bid, &row, axe_core::backup::What::default()).await.map_err(|x| x.to_string()) }));
+    }
+    if let Some(bid) = copy {
+        app.st.copy_backup = Some((bid, vec![], true, true));
+    }
 
     let events = app.engine.db.events(Some(id), 12).unwrap_or_default();
     w::cols(ui, 2, 14.0, |i, ui| {

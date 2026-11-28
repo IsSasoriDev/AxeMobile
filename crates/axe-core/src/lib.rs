@@ -2,16 +2,26 @@
 //! a poller that reads every miner on a timer and writes the history into
 //! SQLite, plus the `/api` router the UI talks to.
 
+pub mod alerts;
 pub mod api;
+pub mod auth;
+pub mod automation;
+pub mod backup;
 pub mod db;
 pub mod firmware;
+pub mod ha;
 pub mod health;
+pub mod leaderboard;
 pub mod market;
 pub mod miner;
+pub mod ota;
 pub mod pool;
+pub mod prices;
 pub mod report;
+pub mod stats;
+pub mod tuner;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::{Ipv4Addr, UdpSocket};
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
@@ -81,7 +91,22 @@ pub struct Engine {
     pub fixed: RwLock<HashMap<String, String>>,
     /// latest firmware release per GitHub repo
     pub firmware: RwLock<HashMap<&'static str, firmware::Release>>,
+    /// recovery and schedule state per miner
+    pub auto: RwLock<HashMap<i64, automation::MinerAuto>>,
+    /// the current electricity price, when a price source is set
+    pub price: RwLock<Option<prices::Price>>,
+    /// web UI login sessions (cookie values)
+    pub sessions: RwLock<HashSet<String>>,
+    /// Home Assistant / MQTT connection
+    pub ha: RwLock<ha::Status>,
+    /// firmware update progress per miner
+    pub ota: RwLock<HashMap<i64, ota::Progress>>,
+    /// the efficiency tuner's current or last run
+    pub tuner: RwLock<Option<tuner::Run>>,
 }
+
+/// Settings that are never sent back to the UI or put in a backup file.
+pub const SECRETS: &[&str] = &["node_pass", "alert_telegram_token", "alert_discord", "alert_ntfy", "price_token", "web_pass", "mqtt_pass", "lb_token"];
 
 /// A miner's health check plus the numbers behind it.
 #[derive(Debug, Clone, Serialize)]
@@ -115,6 +140,53 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("market", "1"),
     ("autostart", "0"),
     ("fw_check", "1"),
+    // minutes east of UTC, set by the UI, for schedules and the daily summary
+    ("tz_offset", "0"),
+    // phone alerts
+    ("alert_telegram_token", ""),
+    ("alert_telegram_chat", ""),
+    ("alert_discord", ""),
+    ("alert_ntfy", ""),
+    ("alert_kinds", alerts::DEFAULT_KINDS),
+    ("alert_summary", "0"),
+    ("alert_summary_hour", "20"),
+    // auto-recovery
+    ("ar_enabled", "0"),
+    ("ar_low_min", "10"),
+    ("ar_nopool_min", "10"),
+    ("ar_max_day", "3"),
+    ("ar_backup_pool", ""),
+    // power schedules (JSON list of windows) and the price rule
+    ("schedules", "[]"),
+    ("eco_pct", "75"),
+    ("low_pct", "40"),
+    ("price_source", "off"),
+    ("price_area", ""),
+    ("price_token", ""),
+    ("price_max", "0"),
+    ("price_mode", "eco"),
+    ("price_group", ""),
+    // web UI password (salt$hash), empty for none
+    ("web_pass", ""),
+    ("metrics", "1"),
+    // Home Assistant over MQTT
+    ("ha_enabled", "0"),
+    ("mqtt_host", ""),
+    ("mqtt_port", "1883"),
+    ("mqtt_user", ""),
+    ("mqtt_pass", ""),
+    ("ha_prefix", "homeassistant"),
+    // skip AxeForge miners that talk to Home Assistant themselves
+    ("ha_skip_own", "1"),
+    // the shared leaderboard (opt-in)
+    ("lb_enabled", "0"),
+    // earnings log: "eur" or "usd"
+    ("earn_fiat", "eur"),
+    ("lb_url", ""),
+    ("lb_name", ""),
+    ("lb_country", ""),
+    ("lb_id", ""),
+    ("lb_token", ""),
     ("pool_enabled", "0"),
     ("pool_port", "3334"),
     ("pool_address", ""),
@@ -137,6 +209,12 @@ impl Engine {
             pool_wake: Notify::new(),
             fixed: RwLock::new(HashMap::new()),
             firmware: RwLock::new(HashMap::new()),
+            auto: RwLock::new(HashMap::new()),
+            price: RwLock::new(None),
+            sessions: RwLock::new(HashSet::new()),
+            ha: RwLock::new(ha::Status::default()),
+            ota: RwLock::new(HashMap::new()),
+            tuner: RwLock::new(None),
         })
     }
 
@@ -295,12 +373,24 @@ impl Engine {
                         if b + 30.0 < a {
                             let planned = ts - prev.restart_sent < 600;
                             let _ = self.db.add_reboot(m.id, ts - b as i64, planned);
-                            let msg = if planned { format!("{name} restarted") } else { format!("{name} rebooted on its own") };
-                            let _ = self.db.add_event(Some(m.id), "restart", &msg);
+                            if planned {
+                                let _ = self.db.add_event(Some(m.id), "restart", &format!("{name} restarted"));
+                            } else {
+                                let _ = self.db.add_event(Some(m.id), "reboot", &format!("{name} rebooted on its own"));
+                            }
                         }
                     }
                     if !snap.fault.is_empty() && prev.snap.as_ref().map(|s| s.fault.as_str()) != Some(snap.fault.as_str()) {
                         let _ = self.db.add_event(Some(m.id), "fault", &format!("{name}: {}", snap.fault));
+                    }
+                    // a session best that went up since the last read is a share just found
+                    if let (Some(now), Some(before)) = (snap.session_best, prev.snap.as_ref().filter(|_| prev.online).and_then(|s| s.session_best)) {
+                        if now > before {
+                            let _ = self.db.add_share_best(m.id, ts, now);
+                        }
+                    }
+                    if let Some(d) = snap.network_diff.filter(|d| *d > 0.0) {
+                        let _ = self.db.set_market_day(ts.div_euclid(86_400), None, None, Some(d));
                     }
                     let best = snap.best_diff.unwrap_or(0.0);
                     let blocks = snap.blocks.unwrap_or(0.0) as i64;
@@ -396,7 +486,10 @@ impl Engine {
         loop {
             if self.setting("market") != "0" {
                 match market::fetch(&self.client).await {
-                    Ok(m) => *self.market.write().unwrap() = Some(m),
+                    Ok(m) => {
+                        let _ = self.db.set_market_day(db::now().div_euclid(86_400), m.usd, m.eur, None);
+                        *self.market.write().unwrap() = Some(m);
+                    }
                     Err(e) => tracing::debug!("market: {e}"),
                 }
             }
@@ -415,7 +508,7 @@ impl Engine {
                 last = 0;
             } else if db::now() - last >= 6 * 3600 {
                 last = db::now();
-                for repo in firmware::REPOS {
+                for repo in firmware::REPOS.into_iter().chain([firmware::APP_REPO]) {
                     match firmware::fetch(&self.client, repo).await {
                         Ok(r) => {
                             self.firmware.write().unwrap().insert(repo, r);
@@ -491,6 +584,17 @@ pub fn guess_subnet() -> String {
             format!("{}.{}.{}", o[0], o[1], o[2])
         }
         None => "192.168.1".into(),
+    }
+}
+
+/// GH/s in, "5.70 TH/s" out.
+pub fn fmt_hash(ghs: f64) -> String {
+    if ghs >= 1e6 {
+        format!("{:.2} PH/s", ghs / 1e6)
+    } else if ghs >= 1000.0 {
+        format!("{:.2} TH/s", ghs / 1000.0)
+    } else {
+        format!("{ghs:.0} GH/s")
     }
 }
 

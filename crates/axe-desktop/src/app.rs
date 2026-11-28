@@ -1,5 +1,5 @@
 //! Window shell: sidebar, page routing, intro, toasts, notifications,
-//! the Cave game clock and keyboard shortcuts.
+//! achievements and keyboard shortcuts.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -9,7 +9,7 @@ use axe_core::{Engine, Fleet, Live, MinerHealth, Snapshot};
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 use crate::blackhole::{BlackHole, Intro};
-use crate::game::{self, Game};
+use crate::achievements;
 use crate::jobs::Job;
 use crate::pages;
 use crate::sys;
@@ -53,7 +53,7 @@ pub enum Page {
     AxePool,
     Tuning,
     Reports,
-    Cave,
+    Automation,
     Leaderboard,
     System,
 }
@@ -68,8 +68,6 @@ pub enum Tone {
 pub struct Tex {
     pub dtv: Option<egui::TextureHandle>,
     pub icon: Option<egui::TextureHandle>,
-    pub miner: Option<egui::TextureHandle>,
-    pub ores: HashMap<&'static str, egui::TextureHandle>,
 }
 
 pub struct App {
@@ -93,9 +91,6 @@ pub struct App {
     last_event: i64,
     hist: HashMap<String, (f64, Vec<Point>)>,
     pub st: pages::State,
-    pub game: Game,
-    game_saved: f64,
-    last_tick: Option<f64>,
     pub unlocked: BTreeMap<String, i64>,
     ach_checked: f64,
     pub settings: HashMap<String, String>,
@@ -108,6 +103,11 @@ pub struct App {
     shown_page: Page,
     page_at: f64,
     pub palette: Option<crate::palette::Palette>,
+    /// a newer AxeMobile on GitHub
+    pub app_update: Option<crate::selfupdate::Available>,
+    update_check: Option<Job<Result<Option<crate::selfupdate::Available>, String>>>,
+    update_checked: f64,
+    pub update_install: Option<Job<Result<std::path::PathBuf, String>>>,
 }
 
 fn load_tex(ctx: &egui::Context, name: &str, bytes: &[u8]) -> Option<egui::TextureHandle> {
@@ -121,34 +121,19 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, rt: tokio::runtime::Runtime, engine: Arc<Engine>, start_minimized: bool) -> Self {
         let ctx = &cc.egui_ctx;
         crate::fonts::install(ctx);
+        // schedules and the daily summary run on the computer's time zone
+        let _ = engine.db.set_setting("tz_offset", &(crate::pages::reports::offset() / 60).to_string());
         let settings = engine.settings();
         let theme_id = ThemeId::from_key(settings.get("theme").map(String::as_str).unwrap_or("default"));
         let pal = Pal::get(theme_id);
         theme::apply(ctx, &pal);
-        let mut ores = HashMap::new();
-        for (id, bytes) in [
-            ("coal", &include_bytes!("../assets/coal.png")[..]),
-            ("copper", include_bytes!("../assets/copper.png")),
-            ("iron", include_bytes!("../assets/iron.png")),
-            ("gold", include_bytes!("../assets/gold.png")),
-            ("emerald", include_bytes!("../assets/emerald.png")),
-            ("diamond", include_bytes!("../assets/diamond.png")),
-            ("bitcoin", include_bytes!("../assets/bitcoin.png")),
-        ] {
-            if let Some(t) = load_tex(ctx, id, bytes) {
-                ores.insert(id, t);
-            }
-        }
         let tex = Tex {
             dtv: load_tex(ctx, "dtv", include_bytes!("../assets/dtv.png")),
             icon: load_tex(ctx, "icon", include_bytes!("../assets/icon.png")),
-            miner: load_tex(ctx, "miner", include_bytes!("../assets/miner.png")),
-            ores,
         };
         tray::keep_awake(ctx);
         let bh = cc.gl.as_ref().and_then(|gl| BlackHole::new(gl)).map(Arc::new);
         let intro_on = settings.get("intro").map(String::as_str) != Some("0") && !start_minimized;
-        let game = Game::load(&settings.get("game").cloned().unwrap_or_default());
         let unlocked: BTreeMap<String, i64> = settings.get("achievements").and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
         let last_event = engine.db.events(None, 1).ok().and_then(|e| e.first().map(|e| e.id)).unwrap_or(0);
         Self {
@@ -170,9 +155,6 @@ impl App {
             last_event,
             hist: HashMap::new(),
             st: pages::State::new(&settings),
-            game,
-            game_saved: 0.0,
-            last_tick: None,
             unlocked,
             ach_checked: -10.0,
             settings,
@@ -186,6 +168,10 @@ impl App {
             shown_page: Page::Dashboard,
             page_at: -10.0,
             palette: None,
+            app_update: None,
+            update_check: None,
+            update_checked: -1e9,
+            update_install: None,
         }
     }
 
@@ -351,7 +337,9 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
                     "fault" => "Miner fault",
                     "best" => "New best share",
                     "block" => "BLOCK FOUND!",
-                    "restart" if e.message.ends_with("on its own") => "Miner rebooted",
+                    "reboot" => "Miner rebooted",
+                    "health" => "Miner needs a look",
+                    "recovery" => "Auto-recovery",
                     _ => continue,
                 };
                 sys::notify(title, &e.message);
@@ -359,33 +347,12 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
         }
     }
 
-    fn tick_game(&mut self, now: f64) {
-        let dt = self.last_tick.map(|t| (now - t).min(5.0)).unwrap_or(0.0);
-        self.last_tick = Some(now);
-        let unix = axe_core::db::now();
-        if let Some(o) = self.game.tick(dt, self.fleet.hashrate, unix, now) {
-            if self.page != Page::Cave && o.rarity >= game::Rarity::Epic {
-                self.toast(format!("The Cave: you dug up {}!", o.name), Tone::Ok);
-            }
-        }
-        if now - self.game_saved > 10.0 {
-            self.game_saved = now;
-            let s = self.game.save();
-            let _ = self.engine.db.set_setting("game", &s);
-        }
-    }
-
-    pub fn save_game(&mut self) {
-        let s = self.game.save();
-        let _ = self.engine.db.set_setting("game", &s);
-    }
-
     fn check_achievements(&mut self, now: f64) {
-        if now - self.ach_checked < 5.0 || self.miners.is_empty() && self.game.total_mined == 0 {
+        if now - self.ach_checked < 5.0 || self.miners.is_empty() {
             return;
         }
         self.ach_checked = now;
-        let facts = game::Facts {
+        let facts = achievements::Facts {
             miners: self.miners.len(),
             fleet_ghs: self.fleet.hashrate,
             best_diff: self.miners.iter().map(|m| m.best()).fold(0.0, f64::max),
@@ -394,8 +361,8 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
             efficiency: self.fleet.efficiency,
         };
         let mut new = vec![];
-        for a in game::ACHIEVEMENTS {
-            if !self.unlocked.contains_key(a.id) && game::earned(a.id, &facts, &self.game) {
+        for a in achievements::ACHIEVEMENTS {
+            if !self.unlocked.contains_key(a.id) && achievements::earned(a.id, &facts) {
                 self.unlocked.insert(a.id.into(), axe_core::db::now());
                 new.push(a.name);
             }
@@ -405,6 +372,75 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
             let _ = self.engine.db.set_setting("achievements", &s);
             if new.len() <= 3 && self.ach_checked > 0.0 {
                 self.toast(format!("Achievement unlocked: {}", new.join(", ")), Tone::Ok);
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    /// "off", "notify" (default) or "auto" (Windows installs by itself).
+    pub fn update_mode(&self) -> String {
+        let m = self.setting("app_update");
+        if m.is_empty() { "notify".into() } else { m }
+    }
+
+    /// Checks GitHub 20 s after start and then every 6 hours.
+    pub fn check_for_update(&mut self, ctx: &egui::Context) {
+        if self.update_check.is_some() {
+            return;
+        }
+        self.update_checked = self.wall();
+        let http = self.engine.client.http().clone();
+        self.update_check = Some(self.spawn(ctx, async move { crate::selfupdate::check(&http).await.map_err(|e| e.to_string()) }));
+    }
+
+    pub fn install_update(&mut self, ctx: &egui::Context) {
+        let Some(a) = self.app_update.clone() else { return };
+        if self.update_install.is_some() {
+            return;
+        }
+        let http = self.engine.client.http().clone();
+        self.toast(format!("Downloading AxeMobile {}…", a.version), Tone::Info);
+        self.update_install = Some(self.spawn(ctx, async move { crate::selfupdate::download(&http, &a).await.map_err(|e| e.to_string()) }));
+    }
+
+    fn self_update(&mut self, ctx: &egui::Context, now: f64) {
+        let mode = self.update_mode();
+        let first = self.update_checked < 0.0 && now > 20.0;
+        if mode != "off" && (first || now - self.update_checked > 6.0 * 3600.0) {
+            self.check_for_update(ctx);
+        }
+        if let Some(r) = crate::jobs::poll(&mut self.update_check) {
+            match r {
+                Ok(found) => {
+                    let new = found.is_some() && self.app_update.as_ref().map(|a| &a.version) != found.as_ref().map(|a| &a.version);
+                    self.app_update = found;
+                    if new {
+                        if mode == "auto" && cfg!(windows) {
+                            self.install_update(ctx);
+                        } else if let Some(a) = &self.app_update {
+                            let v = a.version.clone();
+                            if self.setting("notify") != "0" {
+                                sys::notify("AxeMobile update", &format!("AxeMobile {v} is out."));
+                            }
+                        }
+                    }
+                }
+                Err(_) => {}
+            }
+        }
+        if let Some(r) = crate::jobs::poll(&mut self.update_install) {
+            match r.and_then(|p| crate::selfupdate::install(&p).map(|_| p).map_err(|e| e.to_string())) {
+                Ok(p) => {
+                    if cfg!(windows) {
+                        // the installer takes over from here and starts the new version
+                        self.quitting = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    } else {
+                        self.toast(format!("Downloaded {}. Open it to finish the update.", p.display()), Tone::Ok);
+                    }
+                }
+                Err(e) => self.toast(format!("Update failed: {e}"), Tone::Err),
             }
         }
     }
@@ -473,7 +509,7 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
             (Page::AxePool, ic::AXEPOOL, "AxePool"),
             (Page::Tuning, ic::TUNE, "Tuning"),
             (Page::Reports, ic::REPORT, "Reports"),
-            (Page::Cave, ic::GAME, "The Cave"),
+            (Page::Automation, ic::AUTO, "Automation"),
             (Page::Leaderboard, ic::TROPHY, "Leaderboard"),
             (Page::System, ic::SETTINGS, "System"),
         ];
@@ -546,6 +582,14 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
                     }
                     ui.add_space(10.0);
                 }
+                if let Some(a) = self.app_update.clone() {
+                    let label = if self.update_install.is_some() { "Updating…".to_string() } else { format!("Update to {}", a.version) };
+                    if w::button(ui, &p, w::Kind::Primary, true, &label).on_hover_text("Download and install the new AxeMobile").clicked() {
+                        let ctx = ui.ctx().clone();
+                        self.install_update(&ctx);
+                    }
+                    ui.add_space(6.0);
+                }
                 ui.label(RichText::new(format!("AxeMobile {VERSION}")).size(11.5).color(p.dim));
             });
         });
@@ -581,7 +625,7 @@ hottest {h:.0}°C · best {}", crate::fmt::diff(f.best_diff)));
     }
 
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        let pages = [Page::Dashboard, Page::Swarm, Page::Pools, Page::AxePool, Page::Tuning, Page::Reports, Page::Cave, Page::Leaderboard, Page::System];
+        let pages = [Page::Dashboard, Page::Swarm, Page::Pools, Page::AxePool, Page::Tuning, Page::Reports, Page::Automation, Page::Leaderboard, Page::System];
         ctx.input(|i| {
             if i.modifiers.command {
                 for (n, key) in [egui::Key::Num1, egui::Key::Num2, egui::Key::Num3, egui::Key::Num4, egui::Key::Num5, egui::Key::Num6, egui::Key::Num7, egui::Key::Num8, egui::Key::Num9].iter().enumerate() {
@@ -644,7 +688,7 @@ impl eframe::App for App {
             }
         }
         self.refresh(now);
-        self.tick_game(now);
+        self.self_update(ctx, now);
         self.check_achievements(now);
         self.update_tray(now);
         let msgs = self.tray.as_ref().map(|t| t.poll()).unwrap_or_default();
@@ -657,7 +701,6 @@ impl eframe::App for App {
                 }
                 TrayMsg::Quit => {
                     self.quitting = true;
-                    self.save_game();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                 }
             }
@@ -757,10 +800,6 @@ impl eframe::App for App {
                 }
             });
         }
-    }
-
-    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.save_game();
     }
 }
 

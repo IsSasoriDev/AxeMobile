@@ -1,0 +1,15 @@
+{
+  "name": "axemobile-leaderboard",
+  "private": true,
+  "type": "module",
+  "description": "The shared AxeMobile leaderboard: a few Vercel functions in front of MongoDB Atlas.",
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {
+    "mongodb": "^6.10.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

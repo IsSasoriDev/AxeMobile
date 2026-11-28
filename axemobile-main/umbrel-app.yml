@@ -4,7 +4,7 @@ storage:
   dataRoot: data
 category: bitcoin
 name: AxeMobile
-version: "2.3.0"
+version: "2.4.0"
 tagline: Watch, tune and solo mine with your Bitaxe and NerdQaxe miners
 description: >-
   AxeMobile keeps an eye on your home Bitcoin miners from your Umbrel. It
@@ -60,22 +60,35 @@ defaultUsername: ""
 defaultPassword: ""
 torOnly: false
 releaseNotes: >-
-  Fleet health, reports and bulk actions.
+  Automation, phone alerts, groups and config backups.
 
 
-  - Every miner gets a health score and a list of what's wrong: hashrate
-  below expected, rejected shares, heat, a hot voltage regulator, low input
-  voltage, weak Wi-Fi, no pool, or rebooting on its own. The dashboard lists
-  the miners that need a look.
+  - Auto-recovery restarts a miner stuck far below its expected hashrate or
+  without a pool, and can move it to a backup pool. Off until you turn it on.
 
-  - Uptime for the last 24 hours, 7 days and 30 days, and a count of reboots
-  nobody asked for.
+  - Power schedules run miners in eco or low power at set hours, and live
+  electricity prices (Nord Pool, aWATTar, Tibber) can slow them down while
+  power is expensive.
 
-  - New Reports page: hashrate, energy, cost, shares, uptime and reboots per
-  day and per miner, for 7, 30 or 90 days, with CSV downloads.
+  - Phone alerts through Telegram, Discord or ntfy, with a daily summary.
 
-  - AxeMobile checks GitHub for new AxeForge, AxeOS and NerdQAxe firmware and
-  marks miners that are behind. You can turn this off in System.
+  - Home Assistant: every miner through MQTT discovery, with restart,
+  backup, power mode and firmware update, plus AxeForge's quiet hours and
+  heater mode.
 
-  - Tick several miners on the Swarm page to restart them or give them all
-  the same pool, each with its own worker name.
+  - Firmware updates from AxeMobile, one miner or the whole fleet, for
+  AxeForge and stock Bitaxe and NerdQAxe firmware.
+
+  - An efficiency tuner that finds the best J/TH setting for a miner.
+
+  - A shared leaderboard to join, with AxePool shares verified by the
+  server, plus luck stats and an earnings log for taxes.
+
+  - Groups for rooms or shelves, with their own totals.
+
+  - Every miner's pools and tuning are backed up daily. Restore them, or copy
+  one miner's setup to others.
+
+  - Prometheus metrics at /metrics, and an optional password for the web UI.
+
+  - The Cave mining game is gone.
