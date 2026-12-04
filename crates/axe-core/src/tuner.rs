@@ -115,7 +115,8 @@ async fn measure(e: &Engine, m: &MinerRow, settle: u64, secs: u64, alert: f64) -
         if let Some(h) = snap.hashrate {
             hs.push(h);
         }
-        if let Some(p) = snap.power {
+        // a linked smart plug gives the true wall draw
+        if let Some(p) = e.live_of(m.id).wall.or(snap.power) {
             ps.push(p);
         }
         exp = exp.max(snap.expected.unwrap_or(0.0));

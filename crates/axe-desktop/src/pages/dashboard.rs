@@ -266,7 +266,8 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, now: f64) {
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 6.0;
                     w::mini(ui, &p, "Temp", &format!("{}°", fmt::num(s.and_then(|s| s.temp), 1)), Some(w::temp_color(&p, s.and_then(|s| s.temp))), cw);
-                    w::mini(ui, &p, "Power", &format!("{} W", fmt::num(s.and_then(|s| s.power), 1)), None, cw);
+                    let wall = m.live.wall;
+                    w::mini(ui, &p, if wall.is_some() { "Wall" } else { "Power" }, &format!("{} W", fmt::num(wall.or(s.and_then(|s| s.power)), 1)), None, cw);
                     let up = if m.online() { fmt::uptime(s.and_then(|s| s.uptime)) } else if m.live.last_seen > 0 { fmt::ago(m.live.last_seen) } else { "never".into() };
                     w::mini(ui, &p, if m.online() { "Uptime" } else { "Seen" }, &up, None, cw);
                 });

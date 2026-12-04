@@ -6,6 +6,7 @@ import { useApp } from "@/App";
 import { ConfirmButton, Dot, KindTag, LoginDialog, Modal, StatusPill } from "@/components/bits";
 import { ScoreBadge, UpdateTag } from "@/components/health";
 import { FirmwareProgress, startUpdate } from "@/components/Firmware";
+import { PlugsCard } from "@/components/Plugs";
 import { useToast } from "@/components/Toast";
 import { ago, diff, displayName, hashStr, num, tempTone, uptime } from "@/format";
 
@@ -296,6 +297,8 @@ export default function Swarm() {
 
       <FirmwareProgress miners={all} />
 
+      <PlugsCard miners={all} onChange={reload} />
+
       <div className="card">
         <h3>
           Miners
@@ -348,7 +351,7 @@ export default function Swarm() {
                       <td className="hide-sm mono" style={{ fontSize: 12 }}>{s?.version || "–"}<UpdateTag u={health[m.id]?.update} /></td>
                       <td className="num">{m.online ? hashStr(s?.hashrate) : "–"}</td>
                       <td className={`num ${tempTone(s?.temp)}`}>{m.online ? `${num(s?.temp, 1)}°` : "–"}</td>
-                      <td className="num hide-sm">{m.online ? `${num(s?.power, 1)} W` : "–"}</td>
+                      <td className="num hide-sm" title={m.wall !== null ? `At the wall, from a smart plug. The miner says ${num(s?.power, 1)} W.` : undefined}>{m.online ? `${num(m.wall ?? s?.power, 1)} W` : "–"}{m.online && m.wall !== null && <span className="meta"> ⚡</span>}</td>
                       <td className="num hide-sm">{diff(Math.max(m.best_diff, s?.best_diff ?? 0))}</td>
                       <td className="num hide-sm">{m.online ? uptime(s?.uptime) : m.last_seen ? ago(m.last_seen) : "–"}</td>
                       <td className="num"><StatusPill m={m} /></td>

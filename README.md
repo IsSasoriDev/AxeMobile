@@ -96,6 +96,13 @@ firmware too. Nothing changes for good until you pick a result.
 **Updates for AxeMobile itself.** The desktop app checks GitHub for new releases. On Windows it can
 install them by itself; on macOS and Linux it downloads them for you.
 
+**Smart plugs.** Put a miner on an energy-monitoring smart plug and AxeMobile shows what it really
+draws at the wall, power supply losses included, and works out J/TH, history and costs from that.
+Matter plugs (the Tapo P110M and others with energy monitoring) are read through a Matter Server, the
+one Home Assistant uses or `python-matter-server` on its own, and can be paired from AxeMobile with
+their Matter code. Tapo energy plugs (P110, P110M, P115) can also be read directly over your network
+with your Tapo login, with nothing else to install.
+
 **Groups.** Put miners in groups (rooms, shelves, owners). Each group gets its own totals, and schedules
 can target one.
 

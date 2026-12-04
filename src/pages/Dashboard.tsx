@@ -232,7 +232,7 @@ export default function Dashboard() {
                     <div className="meta">{m.model || "Unknown"} · <KindTag kind={m.kind} /> · {m.ip}</div>
                     <div className="stats">
                       <div><span>Temp</span><b className={tempTone(s?.temp)}>{num(s?.temp, 1)}°</b></div>
-                      <div><span>Power</span><b>{num(s?.power, 1)} W</b></div>
+                      <div title={m.wall !== null ? `At the wall. The miner says ${num(s?.power, 1)} W.` : undefined}><span>{m.wall !== null ? "Wall" : "Power"}</span><b>{num(m.wall ?? s?.power, 1)} W</b></div>
                       <div><span>{m.online ? "Uptime" : "Seen"}</span><b>{m.online ? uptime(s?.uptime) : m.last_seen ? ago(m.last_seen) : "never"}</b></div>
                     </div>
                   </Link>

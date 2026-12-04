@@ -15,6 +15,7 @@ mod leaderboard;
 mod miner;
 mod automation;
 mod axepool;
+mod plugs_ui;
 mod pools;
 pub mod reports;
 mod swarm;
@@ -118,6 +119,7 @@ pub struct State {
     /// Home Assistant settings being edited
     pub ha: Option<HashMap<String, String>>,
     pub world: world::WorldState,
+    pub plugs: plugs_ui::PlugsState,
 }
 
 impl State {
@@ -152,6 +154,7 @@ impl State {
             tuner_job: None,
             ha: None,
             world: world::WorldState::default(),
+            plugs: plugs_ui::PlugsState::default(),
         }
     }
 }

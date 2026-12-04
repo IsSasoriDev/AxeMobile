@@ -97,6 +97,8 @@ export interface Miner {
   error: string;
   needs_login: boolean;
   snap: Snapshot | null;
+  /** watts at the outlet from a linked smart plug */
+  wall: number | null;
 }
 
 export interface Fleet {

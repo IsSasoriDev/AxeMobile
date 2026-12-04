@@ -59,7 +59,9 @@ export default function MinerPage() {
   const h = health[m.id];
   const online = m.online && !!s;
   const rejPct = s && (s.accepted ?? 0) + (s.rejected ?? 0) > 0 ? ((s.rejected ?? 0) / ((s.accepted ?? 0) + (s.rejected ?? 0))) * 100 : null;
-  const eff = s?.power && s?.hashrate ? s.power / (s.hashrate / 1000) : null;
+  // a linked smart plug's wall reading wins: it includes the power supply's losses
+  const watts = m?.wall ?? s?.power ?? null;
+  const eff = watts && s?.hashrate ? watts / (s.hashrate / 1000) : null;
 
   const restart = async () => {
     try {
@@ -133,9 +135,12 @@ export default function MinerPage() {
           {pctBar(s?.vr_temp, 110)}
         </div>
         <div className="card">
-          <h3>Power</h3>
-          <div className="big">{num(s?.power, 1)}<small>W</small></div>
-          <div className="sub">{eff ? `${num(eff, 1)} J/TH` : "–"} · {num(s?.vin, 2)} V in</div>
+          <h3>{m.wall !== null ? "Power at the wall" : "Power"}</h3>
+          <div className="big">{num(watts, 1)}<small>W</small></div>
+          <div className="sub">
+            {eff ? `${num(eff, 1)} J/TH` : "–"} · {num(s?.vin, 2)} V in
+            {m.wall !== null && s?.power ? <><br />The miner says {num(s.power, 1)} W ({num(((m.wall - s.power) / m.wall) * 100, 0)}% lost in the power supply)</> : null}
+          </div>
         </div>
         <div className="card">
           <h3>Fan</h3>

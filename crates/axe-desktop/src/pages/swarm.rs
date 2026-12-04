@@ -329,6 +329,7 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
     }
 
     super::tuner_ui::firmware_progress(app, ui, None);
+    super::plugs_ui::card(app, ui, ctx);
 
     // fleet table
     let groups = app.engine.db.groups().unwrap_or_default();
@@ -435,7 +436,13 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
                 let on = m.online();
                 cell(ui, 4, &mut |ui| { ui.label(if on { fmt::hash_str(s.and_then(|s| s.hashrate)) } else { "–".into() }); });
                 cell(ui, 5, &mut |ui| { ui.label(RichText::new(if on { format!("{}°", fmt::num(s.and_then(|s| s.temp), 1)) } else { "–".into() }).color(w::temp_color(&p, s.and_then(|s| s.temp)))); });
-                cell(ui, 6, &mut |ui| { ui.label(if on { format!("{} W", fmt::num(s.and_then(|s| s.power), 1)) } else { "–".into() }); });
+                cell(ui, 6, &mut |ui| {
+                    let wall = m.live.wall;
+                    let r = ui.label(if on { format!("{} W{}", fmt::num(wall.or(s.and_then(|s| s.power)), 1), if wall.is_some() { " ⚡" } else { "" }) } else { "–".into() });
+                    if wall.is_some() {
+                        r.on_hover_text(format!("At the wall, from a smart plug. The miner says {} W.", fmt::num(s.and_then(|s| s.power), 1)));
+                    }
+                });
                 cell(ui, 7, &mut |ui| { ui.label(fmt::diff(m.best())); });
                 cell(ui, 8, &mut |ui| { ui.label(if on { fmt::uptime(s.and_then(|s| s.uptime)) } else if m.live.last_seen > 0 { fmt::ago(m.live.last_seen) } else { "–".into() }); });
                 status_pill(ui, app, m);
