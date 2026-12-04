@@ -15,6 +15,7 @@ pub mod leaderboard;
 pub mod market;
 pub mod miner;
 pub mod ota;
+pub mod plugs;
 pub mod pool;
 pub mod prices;
 pub mod report;
@@ -59,6 +60,16 @@ pub struct Live {
     pub last_seen: i64,
     pub error: String,
     pub snap: Option<Snapshot>,
+    /// watts at the outlet, from a linked smart plug
+    pub wall: Option<f64>,
+}
+
+impl Live {
+    /// The power to count: the plug's wall reading when there is one, else
+    /// what the miner says it draws.
+    pub fn power(&self) -> Option<f64> {
+        self.wall.or_else(|| self.snap.as_ref().and_then(|s| s.power))
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -103,6 +114,9 @@ pub struct Engine {
     pub ota: RwLock<HashMap<i64, ota::Progress>>,
     /// the efficiency tuner's current or last run
     pub tuner: RwLock<Option<tuner::Run>>,
+    /// last reading of every smart plug
+    pub plug_live: RwLock<HashMap<i64, plugs::PlugLive>>,
+    pub tapo: plugs::TapoCache,
 }
 
 /// Settings that are never sent back to the UI or put in a backup file.
@@ -169,6 +183,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // web UI password (salt$hash), empty for none
     ("web_pass", ""),
     ("metrics", "1"),
+    // smart plugs: where the Matter Server listens
+    ("matter_url", "ws://127.0.0.1:5580/ws"),
     // Home Assistant over MQTT
     ("ha_enabled", "0"),
     ("mqtt_host", ""),
@@ -215,6 +231,8 @@ impl Engine {
             ha: RwLock::new(ha::Status::default()),
             ota: RwLock::new(HashMap::new()),
             tuner: RwLock::new(None),
+            plug_live: RwLock::new(HashMap::new()),
+            tapo: tokio::sync::Mutex::new(HashMap::new()),
         })
     }
 
@@ -272,7 +290,7 @@ impl Engine {
             if let Some(s) = &l.snap {
                 f.hashrate += s.hashrate.unwrap_or(0.0);
                 f.expected += s.expected.unwrap_or(0.0);
-                f.power += s.power.unwrap_or(0.0);
+                f.power += l.power().unwrap_or(0.0);
                 f.accepted += s.accepted.unwrap_or(0.0);
                 f.rejected += s.rejected.unwrap_or(0.0);
                 f.best_diff = f.best_diff.max(s.best_diff.unwrap_or(0.0));
@@ -360,6 +378,7 @@ impl Engine {
             .await;
 
         let ts = db::now();
+        let walls = self.read_plugs(ts).await;
         for (m, r) in results {
             let prev = self.live_of(m.id);
             let name = if m.name.is_empty() { m.ip.clone() } else { m.name.clone() };
@@ -428,7 +447,8 @@ impl Engine {
                             hashrate: snap.hashrate,
                             temp: snap.temp,
                             vr_temp: snap.vr_temp,
-                            power: snap.power,
+                            // a linked plug's wall reading is the truer number
+                            power: walls.get(&m.id).copied().or(snap.power),
                             fan_rpm: snap.fan_rpm,
                             acc: delta(snap.accepted, p.and_then(|s| s.accepted)),
                             rej: delta(snap.rejected, p.and_then(|s| s.rejected)),
@@ -463,6 +483,7 @@ impl Engine {
                     next.last_seen = ts;
                     next.error.clear();
                     next.snap = Some(snap);
+                    next.wall = walls.get(&m.id).copied();
                 }
                 Err(e) => {
                     let _ = self.db.add_miss(m.id, ts);
@@ -479,6 +500,45 @@ impl Engine {
             }
             self.live.write().unwrap().insert(m.id, next);
         }
+    }
+
+    /// Reads every smart plug at once. Returns miner id -> wall watts for the
+    /// plugs that are linked and answered.
+    async fn read_plugs(&self, ts: i64) -> HashMap<i64, f64> {
+        let list = self.db.plugs().unwrap_or_default();
+        if list.is_empty() {
+            return HashMap::new();
+        }
+        let results = stream::iter(list.into_iter())
+            .map(|p| async move {
+                let r = plugs::read(&self.tapo, &p).await;
+                (p, r)
+            })
+            .buffer_unordered(8)
+            .collect::<Vec<_>>()
+            .await;
+        let mut out = HashMap::new();
+        let mut live = self.plug_live.write().unwrap();
+        for (p, r) in results {
+            let e = live.entry(p.id).or_default();
+            match r {
+                Ok(reading) => {
+                    e.online = true;
+                    e.watts = reading.watts;
+                    e.energy_kwh = reading.energy_kwh;
+                    e.error.clear();
+                    e.last_seen = ts;
+                    if let (Some(m), Some(w)) = (p.miner_id, reading.watts) {
+                        out.insert(m, w);
+                    }
+                }
+                Err(x) => {
+                    e.online = false;
+                    e.error = x.to_string();
+                }
+            }
+        }
+        out
     }
 
     /// Bitcoin price, fees and tip height from mempool.space every 5 minutes.

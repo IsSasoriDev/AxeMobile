@@ -19,6 +19,8 @@ anyhow = "1"
 sha2 = "0.10"
 getrandom = "0.2"
 rumqttc = { version = "0.24", default-features = false }
+tapo = "0.13"
+tokio-tungstenite = "0.30"
 bech32 = "0.11"
 bs58 = "0.5"
 hex = "0.4"

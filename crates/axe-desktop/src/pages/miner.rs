@@ -95,7 +95,10 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
     let g = |f: fn(&axe_core::Snapshot) -> Option<f64>| s.as_ref().and_then(f);
     let temp = g(|s| s.temp);
     let vr = g(|s| s.vr_temp);
-    let eff = match (g(|s| s.power), g(|s| s.hashrate)) {
+    // a linked smart plug's wall reading wins: it includes the power supply's losses
+    let wall = m.live.wall;
+    let watts = wall.or(g(|s| s.power));
+    let eff = match (watts, g(|s| s.hashrate)) {
         (Some(pw), Some(h)) if h > 0.0 => Some(pw / (h / 1000.0)),
         _ => None,
     };
@@ -114,9 +117,12 @@ pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context, now: f64, id:
                     w::bar(ui, &p, (vr.unwrap_or(0.0) / 110.0) as f32, None);
                 }
                 2 => {
-                    w::h3(ui, &p, "Power");
-                    w::big(ui, &p, &fmt::num(g(|s| s.power), 1), "W", None);
+                    w::h3(ui, &p, if wall.is_some() { "Power at the wall" } else { "Power" });
+                    w::big(ui, &p, &fmt::num(watts, 1), "W", None);
                     w::sub(ui, &p, format!("{} · {} V in", eff.map(|e| format!("{e:.1} J/TH")).unwrap_or_else(|| "–".into()), fmt::num(g(|s| s.vin), 2)));
+                    if let (Some(wl), Some(own)) = (wall, g(|s| s.power)) {
+                        w::sub(ui, &p, format!("The miner says {own:.1} W ({:.0}% lost in the power supply)", (wl - own) / wl * 100.0));
+                    }
                 }
                 _ => {
                     w::h3(ui, &p, "Fan");

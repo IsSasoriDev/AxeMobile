@@ -55,6 +55,8 @@ pub struct MinerView {
     pub error: String,
     pub needs_login: bool,
     pub snap: Option<Snapshot>,
+    /// watts at the outlet from a linked smart plug
+    pub wall: Option<f64>,
 }
 
 fn view(e: &Engine, row: MinerRow) -> MinerView {
@@ -65,6 +67,7 @@ fn view(e: &Engine, row: MinerRow) -> MinerView {
         needs_login: l.error == "login required",
         error: l.error,
         snap: l.snap,
+        wall: l.wall,
         row,
     }
 }
@@ -95,6 +98,10 @@ pub fn router(engine: Shared, cfg: &Config) -> Router {
         .route("/report.csv", get(report_csv))
         .route("/history.csv", get(history_csv))
         .route("/groups", get(groups))
+        .route("/plugs", get(list_plugs).post(add_plug))
+        .route("/plugs/{id}", axum::routing::patch(link_plug).delete(remove_plug))
+        .route("/plugs/matter", get(matter_nodes))
+        .route("/plugs/matter/pair", post(matter_pair))
         .route("/miners/{id}/backups", get(list_backups).post(make_backup))
         .route("/backups/{id}", get(get_backup))
         .route("/backups/{id}/restore", post(restore_backup))
@@ -483,6 +490,133 @@ async fn history_csv(State(e): State<Shared>, Query(q): Query<ReportQ>) -> Resul
     Ok(csv_response("axemobile-history.csv", e.db.history_csv(q.miner, db::now() - span)?))
 }
 
+// ---------- smart plugs
+
+async fn list_plugs(State(e): State<Shared>) -> R<Value> {
+    let live = e.plug_live.read().unwrap().clone();
+    let list: Vec<Value> = e
+        .db
+        .plugs()?
+        .into_iter()
+        .map(|p| {
+            let l = live.get(&p.id).cloned().unwrap_or_default();
+            let mut v = serde_json::to_value(&p).unwrap_or(Value::Null);
+            v["live"] = json!(l);
+            v["pass_set"] = json!(!p.pass.is_empty());
+            v
+        })
+        .collect();
+    Ok(Json(json!({"plugs": list, "matter_url": e.setting("matter_url")})))
+}
+
+#[derive(Deserialize)]
+struct PlugBody {
+    kind: String,
+    #[serde(default)]
+    name: String,
+    /// Tapo: the plug's IP. Matter: the server URL (the setting when empty).
+    #[serde(default)]
+    address: String,
+    #[serde(default)]
+    node: i64,
+    #[serde(default)]
+    endpoint: Option<i64>,
+    #[serde(default)]
+    user: String,
+    #[serde(default)]
+    pass: String,
+    #[serde(default)]
+    miner_id: Option<i64>,
+}
+
+/// Adds a plug after one good reading, so a typo shows up at once.
+async fn add_plug(State(e): State<Shared>, Json(b): Json<PlugBody>) -> R<Value> {
+    let mut p = db::Plug { name: b.name.trim().chars().take(40).collect(), kind: b.kind.clone(), miner_id: b.miner_id, ..Default::default() };
+    match b.kind.as_str() {
+        crate::plugs::MATTER => {
+            p.address = if b.address.trim().is_empty() { e.setting("matter_url") } else { b.address.trim().to_string() };
+            if b.node <= 0 {
+                return Err(bad("pick the plug's Matter node"));
+            }
+            p.node = b.node;
+            p.endpoint = b.endpoint.unwrap_or(1);
+        }
+        crate::plugs::TAPO => {
+            p.address = clean_ip(&b.address);
+            if p.address.is_empty() || b.user.trim().is_empty() || b.pass.is_empty() {
+                return Err(bad("a Tapo plug needs its IP address and your Tapo email and password"));
+            }
+            p.user = b.user.trim().to_string();
+            p.pass = b.pass.clone();
+        }
+        _ => return Err(bad("the plug type should be matter or tapo")),
+    }
+    let reading = crate::plugs::read(&e.tapo, &p).await.map_err(|x| ApiError(StatusCode::BAD_GATEWAY, x.to_string()))?;
+    let id = e.db.add_plug(&p)?;
+    if let Some(m) = p.miner_id {
+        e.db.link_plug(id, Some(m), None)?;
+    }
+    e.wake.notify_one();
+    Ok(Json(json!({"ok": true, "id": id, "reading": reading})))
+}
+
+#[derive(Deserialize)]
+struct LinkBody {
+    #[serde(default)]
+    miner_id: Option<i64>,
+    #[serde(default)]
+    name: Option<String>,
+}
+
+async fn link_plug(State(e): State<Shared>, Path(id): Path<i64>, Json(b): Json<LinkBody>) -> R<Value> {
+    if let Some(m) = b.miner_id {
+        miner(&e, m)?;
+    }
+    e.db.link_plug(id, b.miner_id, b.name.as_deref().map(str::trim))?;
+    e.wake.notify_one();
+    Ok(Json(json!({"ok": true})))
+}
+
+async fn remove_plug(State(e): State<Shared>, Path(id): Path<i64>) -> R<Value> {
+    e.db.delete_plug(id)?;
+    e.plug_live.write().unwrap().remove(&id);
+    e.tapo.lock().await.remove(&id);
+    Ok(Json(json!({"ok": true})))
+}
+
+#[derive(Deserialize)]
+struct ServerQ {
+    #[serde(default)]
+    server: String,
+}
+
+fn server_url(e: &Engine, s: &str) -> String {
+    if s.trim().is_empty() { e.setting("matter_url") } else { s.trim().to_string() }
+}
+
+/// Plugs on the Matter Server that measure power.
+async fn matter_nodes(State(e): State<Shared>, Query(q): Query<ServerQ>) -> R<Value> {
+    let url = server_url(&e, &q.server);
+    let list = crate::plugs::matter_list(&url).await.map_err(|x| ApiError(StatusCode::BAD_GATEWAY, x.to_string()))?;
+    if !q.server.trim().is_empty() {
+        let _ = e.db.set_setting("matter_url", &url);
+    }
+    Ok(Json(json!(list.into_iter().map(|(n, ep, label)| json!({"node": n, "endpoint": ep, "label": label})).collect::<Vec<_>>())))
+}
+
+#[derive(Deserialize)]
+struct PairBody {
+    #[serde(default)]
+    server: String,
+    code: String,
+}
+
+async fn matter_pair(State(e): State<Shared>, Json(b): Json<PairBody>) -> R<Value> {
+    let url = server_url(&e, &b.server);
+    let node = crate::plugs::matter_pair(&url, &b.code).await.map_err(|x| ApiError(StatusCode::BAD_GATEWAY, x.to_string()))?;
+    Ok(Json(json!({"ok": true, "node": node})))
+}
+
 // ---------- groups, backups
 
 async fn groups(State(e): State<Shared>) -> R<Vec<String>> {
@@ -768,7 +902,8 @@ async fn metrics(State(e): State<Shared>) -> Result<Response, ApiError> {
     gauge("expected_hashrate_ghs", "Expected hashrate in GH/s", rows(&|l| l.snap.as_ref().and_then(|s| s.expected)));
     gauge("chip_temp_celsius", "ASIC temperature", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.temp)));
     gauge("vr_temp_celsius", "Voltage regulator temperature", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.vr_temp)));
-    gauge("power_watts", "Power draw", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.power)));
+    gauge("power_watts", "Power draw the miner reports", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.power)));
+    gauge("wall_watts", "Power at the outlet, from a linked smart plug", rows(&|l| l.wall));
     gauge("input_volts", "Input voltage", rows(&|l| l.snap.as_ref().filter(|_| l.online).and_then(|s| s.vin)));
     gauge("frequency_mhz", "ASIC clock", rows(&|l| l.snap.as_ref().and_then(|s| s.freq)));
     gauge("core_millivolts", "ASIC core voltage", rows(&|l| l.snap.as_ref().and_then(|s| s.core_mv)));
@@ -1018,7 +1153,7 @@ async fn widget(State(e): State<Shared>) -> R<Value> {
                 "online": l.online,
                 "hashrate": s.and_then(|s| s.hashrate),
                 "temp": s.and_then(|s| s.temp),
-                "power": s.and_then(|s| s.power),
+                "power": l.power(),
             })
         })
         .collect();

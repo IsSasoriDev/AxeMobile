@@ -39,6 +39,18 @@ CREATE TABLE IF NOT EXISTS pool_hist(
   exp INTEGER PRIMARY KEY,
   n   INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS plugs(
+  id       INTEGER PRIMARY KEY,
+  name     TEXT NOT NULL DEFAULT '',
+  kind     TEXT NOT NULL,
+  address  TEXT NOT NULL,
+  node     INTEGER NOT NULL DEFAULT 0,
+  endpoint INTEGER NOT NULL DEFAULT 1,
+  user     TEXT NOT NULL DEFAULT '',
+  pass     TEXT NOT NULL DEFAULT '',
+  miner_id INTEGER,
+  added_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS backups(
   id       INTEGER PRIMARY KEY,
   miner_id INTEGER NOT NULL,
@@ -133,6 +145,28 @@ pub struct MinerRow {
     pub added_at: i64,
     /// group / room, empty for none
     pub grp: String,
+}
+
+/// A smart plug that measures a miner's power at the wall.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Plug {
+    pub id: i64,
+    pub name: String,
+    /// "matter" or "tapo"
+    pub kind: String,
+    /// Matter: the Matter Server's websocket URL; Tapo: the plug's IP
+    pub address: String,
+    /// Matter node id
+    pub node: i64,
+    /// Matter endpoint with the power reading
+    pub endpoint: i64,
+    /// Tapo account email
+    pub user: String,
+    /// Tapo account password; never sent to the UI
+    #[serde(skip)]
+    pub pass: String,
+    pub miner_id: Option<i64>,
+    pub added_at: i64,
 }
 
 /// A saved copy of a miner's pools and tuning.
@@ -339,6 +373,57 @@ impl Db {
         Ok(rows)
     }
 
+    // ---------- smart plugs
+
+    pub fn plugs(&self) -> Result<Vec<Plug>> {
+        let c = self.c();
+        let mut st = c.prepare("SELECT id, name, kind, address, node, endpoint, user, pass, miner_id, added_at FROM plugs ORDER BY id")?;
+        let rows = st
+            .query_map([], |r| {
+                Ok(Plug {
+                    id: r.get(0)?,
+                    name: r.get(1)?,
+                    kind: r.get(2)?,
+                    address: r.get(3)?,
+                    node: r.get(4)?,
+                    endpoint: r.get(5)?,
+                    user: r.get(6)?,
+                    pass: r.get(7)?,
+                    miner_id: r.get(8)?,
+                    added_at: r.get(9)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn add_plug(&self, p: &Plug) -> Result<i64> {
+        let c = self.c();
+        c.execute(
+            "INSERT INTO plugs(name, kind, address, node, endpoint, user, pass, miner_id, added_at) VALUES(?,?,?,?,?,?,?,?,?)",
+            params![p.name, p.kind, p.address, p.node, p.endpoint, p.user, p.pass, p.miner_id, now()],
+        )?;
+        Ok(c.last_insert_rowid())
+    }
+
+    /// Links a plug to a miner (or to none). A miner has at most one plug.
+    pub fn link_plug(&self, id: i64, miner_id: Option<i64>, name: Option<&str>) -> Result<()> {
+        let c = self.c();
+        if let Some(m) = miner_id {
+            c.execute("UPDATE plugs SET miner_id = NULL WHERE miner_id = ? AND id <> ?", params![m, id])?;
+        }
+        c.execute("UPDATE plugs SET miner_id = ? WHERE id = ?", params![miner_id, id])?;
+        if let Some(n) = name {
+            c.execute("UPDATE plugs SET name = ? WHERE id = ?", params![n, id])?;
+        }
+        Ok(())
+    }
+
+    pub fn delete_plug(&self, id: i64) -> Result<()> {
+        self.c().execute("DELETE FROM plugs WHERE id = ?", [id])?;
+        Ok(())
+    }
+
     // ---------- config backups
 
     pub fn add_backup(&self, miner_id: i64, note: &str, data: &str) -> Result<i64> {
@@ -477,6 +562,7 @@ impl Db {
         c.execute("DELETE FROM best_shares WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM reboots WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM backups WHERE miner_id=?", [id])?;
+        c.execute("UPDATE plugs SET miner_id = NULL WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM share_best WHERE miner_id=?", [id])?;
         c.execute("DELETE FROM miners WHERE id=?", [id])?;
         Ok(())

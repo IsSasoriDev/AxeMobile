@@ -115,6 +115,7 @@ fn miner_entities(m: &MinerRow, fw: &str, extras: &ForgeExtras) -> Vec<(&'static
     out.push(sensor("temp", "Chip temperature", "°C", "temperature", "", false));
     out.push(sensor("vr_temp", "Regulator temperature", "°C", "temperature", "", false));
     out.push(sensor("power", "Power", "W", "power", "", false));
+    out.push(sensor("wall_power", "Power at the wall", "W", "power", "", false));
     out.push(sensor("efficiency", "Efficiency", "J/TH", "", "mdi:lightning-bolt", false));
     out.push(sensor("vin", "Input voltage", "V", "voltage", "", false));
     out.push(sensor("freq", "Frequency", "MHz", "frequency", "", false));
@@ -214,7 +215,7 @@ fn miner_state(e: &Engine, m: &MinerRow, extras: &ForgeExtras, h: Option<&crate:
     let s = l.snap.clone().unwrap_or_default();
     let on = l.online;
     let r = |x: Option<f64>, d: i32| x.filter(|_| on).map(|v| (v * 10f64.powi(d)).round() / 10f64.powi(d));
-    let eff = match (s.power, s.hashrate) {
+    let eff = match (l.power(), s.hashrate) {
         (Some(p), Some(h)) if h > 0.0 && on => Some(((p / (h / 1000.0)) * 10.0).round() / 10.0),
         _ => None,
     };
@@ -234,6 +235,7 @@ fn miner_state(e: &Engine, m: &MinerRow, extras: &ForgeExtras, h: Option<&crate:
         "temp": r(s.temp, 1),
         "vr_temp": r(s.vr_temp, 1),
         "power": r(s.power, 1),
+        "wall_power": l.wall.map(|w| (w * 10.0).round() / 10.0),
         "efficiency": eff,
         "vin": r(s.vin, 2),
         "freq": s.freq,
