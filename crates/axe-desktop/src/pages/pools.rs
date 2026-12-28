@@ -7,11 +7,13 @@ use crate::widgets::{self as w, bold, ic};
 
 use super::{header, kind_tag, modal, picker, LoginState};
 
-const PRESETS: [(&str, &str, u32); 4] = [
+const PRESETS: [(&str, &str, u32); 6] = [
     ("Public Pool", "public-pool.io", 21496),
     ("CKPool solo", "solo.ckpool.org", 3333),
     ("OCEAN", "mine.ocean.xyz", 3334),
     ("Braiins", "stratum.braiins.com", 3333),
+    ("MekkaHash Solo", "pool.mekkalabs.io", 3333),
+    ("MekkaHash PPLNS", "pool.mekkalabs.io", 3332),
 ];
 
 pub fn show(app: &mut App, ui: &mut egui::Ui, ctx: &egui::Context) {
