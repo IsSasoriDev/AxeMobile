@@ -12,6 +12,8 @@ const PRESETS: { name: string; url: string; port: number }[] = [
   { name: "CKPool solo", url: "solo.ckpool.org", port: 3333 },
   { name: "OCEAN", url: "mine.ocean.xyz", port: 3334 },
   { name: "Braiins", url: "stratum.braiins.com", port: 3333 },
+  { name: "MekkaHash Solo", url: "pool.mekkalabs.io", port: 3333 },
+  { name: "MekkaHash PPLNS", url: "pool.mekkalabs.io", port: 3332 },
 ];
 
 export default function Pools() {
